@@ -1705,9 +1705,25 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita o desactiva categoría."""
+    from django.db import transaction
+
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    id_usr = (
+        getattr(request, "jwt_user_id", None)
+        or getattr(request, "id_usuario", None)
+        or (request.session.get("id_usuario") if hasattr(request, "session") else None)
+    )
+    if not id_usr:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id_usuario FROM usuario WHERE activo = TRUE ORDER BY id_usuario ASC LIMIT 1;")
+                row_usr = cursor.fetchone()
+                id_usr = int(row_usr[0]) if row_usr else 1
+        except Exception:
+            id_usr = 1
 
     if request.method in ("PUT", "PATCH"):
         if "U" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
@@ -1736,19 +1752,21 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
 
         params.append(id_categoria)
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    UPDATE categoria
-                    SET {", ".join(sets)}
-                    WHERE id_categoria = %s
-                    RETURNING id_categoria, nombre, activo;
-                    """,
-                    params,
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return JsonResponse({"error": "Categoría no encontrada."}, status=404)
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                    cursor.execute(
+                        f"""
+                        UPDATE categoria
+                        SET {", ".join(sets)}
+                        WHERE id_categoria = %s
+                        RETURNING id_categoria, nombre, activo;
+                        """,
+                        params,
+                    )
+                    row = cursor.fetchone()
+                    if not row:
+                        return JsonResponse({"error": "Categoría no encontrada."}, status=404)
         except Exception as exc:
             return JsonResponse({"error": f"Error al actualizar categoría: {exc}"}, status=400)
 
@@ -1766,19 +1784,21 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
         if "D" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
             return JsonResponse({"error": "Acceso denegado (D)."}, status=403)
         try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    UPDATE categoria
-                    SET activo = FALSE
-                    WHERE id_categoria = %s
-                    RETURNING id_categoria, nombre, activo;
-                    """,
-                    [id_categoria],
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return JsonResponse({"error": "Categoría no encontrada."}, status=404)
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                    cursor.execute(
+                        """
+                        UPDATE categoria
+                        SET activo = FALSE
+                        WHERE id_categoria = %s
+                        RETURNING id_categoria, nombre, activo;
+                        """,
+                        [id_categoria],
+                    )
+                    row = cursor.fetchone()
+                    if not row:
+                        return JsonResponse({"error": "Categoría no encontrada."}, status=404)
         except Exception as exc:
             return JsonResponse({"error": f"Error al desactivar categoría: {exc}"}, status=400)
 
