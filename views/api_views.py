@@ -1594,6 +1594,114 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
         {"mensaje": "Sincronización batch completada.", "resumen": resumen}, status=207
     )
 
+@csrf_exempt
+@require_rbac("inventario_bodega", "U")
+def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
+    """PUT/PATCH /api/v1/inventario/items/<id_articulo>/ -> actualiza un artículo en BD."""
+    from django.db import transaction
+
+    if request.method not in ("PUT", "PATCH"):
+        return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "JSON inválido."}, status=400)
+
+    cols_art = _columnas_tabla_pg("articulo")
+    pk_col = "id_articulo" if "id_articulo" in cols_art else "id"
+    id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    candidatos: dict[str, Any] = {}
+    if "nombre" in data and "nombre" in cols_art:
+        val = sanitize_text_input(str(data["nombre"]).strip())
+        if val:
+            candidatos["nombre"] = val[:150]
+
+    sku_val = data.get("sku", data.get("codigo_de_barras"))
+    if sku_val is not None:
+        sku_clean = sanitize_text_input(str(sku_val).strip())
+        for col_sku in ("sku", "codigo_de_barras", "codigo"):
+            if col_sku in cols_art:
+                candidatos[col_sku] = sku_clean[:80]
+
+    stock_val = data.get("stock", data.get("stock_actual"))
+    if stock_val is not None:
+        try:
+            stock_int = int(stock_val)
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "stock debe ser entero."}, status=400)
+        for col_stock in ("stock", "stock_actual"):
+            if col_stock in cols_art:
+                candidatos[col_stock] = stock_int
+
+    if "stock_critico" in data and "stock_critico" in cols_art:
+        try:
+            candidatos["stock_critico"] = int(data["stock_critico"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "stock_critico debe ser entero."}, status=400)
+
+    if "precio" in data and "precio" in cols_art:
+        try:
+            candidatos["precio"] = float(data["precio"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "precio debe ser numérico."}, status=400)
+
+    unidad_val = data.get("unidad_de_medida", data.get("unidad"))
+    if unidad_val is not None:
+        uni_clean = sanitize_text_input(str(unidad_val).strip())
+        for col_uni in ("unidad_de_medida", "unidad"):
+            if col_uni in cols_art:
+                candidatos[col_uni] = uni_clean[:40]
+
+    cat_id = data.get("id_categoria", data.get("categoria_id"))
+    if cat_id not in (None, ""):
+        try:
+            cat_int = int(cat_id)
+            for col_cat in ("id_categoria", "categoria_id"):
+                if col_cat in cols_art:
+                    candidatos[col_cat] = cat_int
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "id_categoria debe ser entero."}, status=400)
+
+    ub_id = data.get("id_ubicacion", data.get("ubicacion_id"))
+    if ub_id not in (None, ""):
+        try:
+            ub_int = int(ub_id)
+            for col_ub in ("id_ubicacion", "ubicacion_id"):
+                if col_ub in cols_art:
+                    candidatos[col_ub] = ub_int
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "id_ubicacion debe ser entero."}, status=400)
+
+    if not candidatos:
+        return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
+
+    set_clauses = [f"{col} = %s" for col in candidatos]
+    params = list(candidatos.values()) + [id_articulo]
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                cursor.execute(
+                    f"SELECT {pk_col} FROM articulo WHERE {pk_col} = %s;",
+                    [id_articulo],
+                )
+                if cursor.fetchone() is None:
+                    return JsonResponse({"error": "Artículo no encontrado."}, status=404)
+                cursor.execute(
+                    f"UPDATE articulo SET {', '.join(set_clauses)} WHERE {pk_col} = %s;",
+                    params,
+                )
+    except Exception as exc:
+        return JsonResponse({"error": f"Error PostgreSQL al actualizar artículo: {exc}"}, status=500)
+
+    return JsonResponse(
+        {"id_articulo": id_articulo, "actualizado": True, **candidatos},
+        status=200,
+    )
+
 
 @csrf_exempt
 def api_usuarios(request: Any) -> JsonResponse:

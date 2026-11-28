@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.urls import path
 
 from views.api_views import (
+    api_articulo_detalle,
     api_autorizaciones,
     api_buscar_inventario,
     api_cardex,
@@ -49,6 +50,8 @@ urlpatterns = [
     path("api/v1/despachos/<int:id_despacho>/", api_despacho_detalle, name="api_despacho_detalle"),
     path("api/v1/inventario/items/", api_listar_inventario, name="inventario_listar"),
     path("api/v1/inventario/items/crear/", api_crear_inventario, name="inventario_crear"),
+    path("api/v1/inventario/items/<int:id_articulo>/", api_articulo_detalle, name="inventario_articulo_detalle"),
+    path("api/v1/inventario/<int:id_articulo>/", api_articulo_detalle, name="inventario_item_detalle"),
     path("api/v1/inventario/search/", api_buscar_inventario, name="inventario_search"),
     path("api/v1/categorias/", api_categorias, name="api_categorias"),
     path("api/v1/ubicaciones/", api_ubicaciones, name="api_ubicaciones"),
