@@ -1937,7 +1937,12 @@ def api_usuarios(request: Any) -> JsonResponse:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
     if request.method == "GET":
-        if "R" not in RBAC_MATRIX.get(role, {}).get("usuarios_roles", set()):
+        role_perms = RBAC_MATRIX.get(role, {})
+        modulo_ok = (
+            "R" in role_perms.get("usuarios_roles", set())
+            or "R" in role_perms.get("obras_mantencion", set())
+        )
+        if not modulo_ok:
             return JsonResponse(
                 {
                     "error": (
@@ -2117,7 +2122,6 @@ def api_usuarios(request: Any) -> JsonResponse:
         )
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
-
 
 @require_rbac("inventario_bodega", "R")
 def api_cardex(request: Any) -> JsonResponse:
