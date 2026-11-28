@@ -1002,6 +1002,151 @@ def api_clientes(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
+@csrf_exempt
+def api_proveedores(request: Any) -> JsonResponse:
+    """GET/POST /api/v1/proveedores/ -> lista o registra proveedores."""
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method == "GET":
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "R" not in role_perms.get("inventario_bodega", set()) and "R" not in role_perms.get(
+            "finanzas_costos", set()
+        ):
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (R)."},
+                status=403,
+            )
+
+        q = sanitize_text_input(str(request.GET.get("q", "")).strip()).lower()
+        proveedores: list[dict[str, Any]] = []
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        id_proveedor,
+                        razon_social,
+                        rut,
+                        correo_electronico,
+                        telefono,
+                        direccion,
+                        activo
+                    FROM proveedor
+                    ORDER BY id_proveedor ASC;
+                    """
+                )
+                for row in cursor.fetchall():
+                    activo_bool = bool(row[6]) if row[6] is not None else True
+                    item = {
+                        "id": row[0],
+                        "id_proveedor": row[0],
+                        "razon_social": row[1] or "",
+                        "rut": row[2] or "",
+                        "correo_electronico": row[3] or "",
+                        "correo": row[3] or "",
+                        "email": row[3] or "",
+                        "telefono": row[4] or "",
+                        "direccion": row[5] or "",
+                        "activo": activo_bool,
+                        "estado": "Activo" if activo_bool else "Inactivo",
+                    }
+                    if not q or any(
+                        q in str(item[campo]).lower()
+                        for campo in (
+                            "razon_social",
+                            "rut",
+                            "correo_electronico",
+                            "telefono",
+                            "direccion",
+                        )
+                    ):
+                        proveedores.append(item)
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al consultar proveedores en BD: {exc}"}, status=400
+            )
+
+        return JsonResponse(
+            {"proveedores": proveedores, "total": len(proveedores)}, status=200
+        )
+
+    if request.method == "POST":
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "C" not in role_perms.get("inventario_bodega", set()) and "C" not in role_perms.get(
+            "finanzas_costos", set()
+        ):
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (C)."},
+                status=403,
+            )
+
+        try:
+            data = json.loads(request.body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "JSON inválido."}, status=400)
+
+        razon_social = sanitize_text_input(str(data.get("razon_social", "")).strip())
+        rut = sanitize_text_input(str(data.get("rut", "")).strip())
+        correo = sanitize_text_input(
+            str(
+                data.get("correo_electronico", data.get("correo", data.get("email", "")))
+            ).strip()
+        )
+        telefono = sanitize_text_input(str(data.get("telefono", "")).strip())
+        direccion = sanitize_text_input(str(data.get("direccion", "")).strip())
+
+        if not razon_social or not rut:
+            return JsonResponse(
+                {"error": "Razón social y RUT son obligatorios."}, status=400
+            )
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO proveedor (
+                        razon_social, rut, correo_electronico, telefono, direccion, activo
+                    )
+                    VALUES (%s, %s, %s, %s, %s, TRUE)
+                    RETURNING id_proveedor;
+                    """,
+                    [
+                        razon_social[:150],
+                        rut[:12],
+                        correo[:100],
+                        telefono[:9],
+                        direccion[:200],
+                    ],
+                )
+                id_proveedor_bd = int(cursor.fetchone()[0])
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al registrar proveedor en BD: {exc}"}, status=400
+            )
+
+        nuevo_proveedor = {
+            "id": id_proveedor_bd,
+            "id_proveedor": id_proveedor_bd,
+            "razon_social": razon_social,
+            "rut": rut,
+            "correo_electronico": correo,
+            "correo": correo,
+            "telefono": telefono,
+            "direccion": direccion,
+            "activo": True,
+            "estado": "Activo",
+        }
+        return JsonResponse(
+            {"proveedor": nuevo_proveedor, "mensaje": "Proveedor registrado correctamente."},
+            status=201,
+        )
+
+    return JsonResponse({"error": "Método no permitido."}, status=405)
+
+
 
 @csrf_exempt
 def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
