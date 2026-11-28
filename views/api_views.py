@@ -858,9 +858,11 @@ def api_clientes(request: Any) -> JsonResponse:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
     if request.method == "GET":
+        role_perms = RBAC_MATRIX.get(role, {})
         modulo_ok = (
-            "R" in RBAC_MATRIX.get(role, {}).get("obras_mantencion", set())
-            or "R" in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set())
+            "R" in role_perms.get("obras_mantencion", set())
+            or "R" in role_perms.get("inventario_bodega", set())
+            or "R" in role_perms.get("finanzas_costos", set())
         )
         if not modulo_ok:
             return JsonResponse(
@@ -933,9 +935,11 @@ def api_clientes(request: Any) -> JsonResponse:
         )
 
     if request.method == "POST":
+        role_perms = RBAC_MATRIX.get(role, {})
         modulo_ok = (
-            "C" in RBAC_MATRIX.get(role, {}).get("obras_mantencion", set())
-            or "C" in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set())
+            "C" in role_perms.get("obras_mantencion", set())
+            or "C" in role_perms.get("inventario_bodega", set())
+            or "C" in role_perms.get("finanzas_costos", set())
         )
         if not modulo_ok:
             return JsonResponse(
@@ -996,9 +1000,9 @@ def api_clientes(request: Any) -> JsonResponse:
                     [
                         nombres[:100],
                         apellidos[:100],
-                        rut[:20],
-                        correo[:120],
-                        telefono[:30],
+                        rut[:12],
+                        correo[:100],
+                        telefono[:9],
                         direccion[:200],
                     ],
                 )
@@ -1032,215 +1036,192 @@ def api_clientes(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
-@csrf_exempt
-def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva un proveedor."""
-    from django.db import transaction
 
+@csrf_exempt
+def api_clientes(request: Any) -> JsonResponse:
+    """GET/POST /api/v1/clientes/ -> lista o registra clientes."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
-    if request.method not in ("PUT", "PATCH", "DELETE"):
-        return JsonResponse({"error": "Método no permitido."}, status=405)
+    if request.method == "GET":
+        role_perms = RBAC_MATRIX.get(role, {})
+        modulo_ok = (
+            "R" in role_perms.get("obras_mantencion", set())
+            or "R" in role_perms.get("inventario_bodega", set())
+            or "R" in role_perms.get("finanzas_costos", set())
+        )
+        if not modulo_ok:
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en clientes (R)."},
+                status=403,
+            )
 
-    permiso_requerido = "D" if request.method == "DELETE" else "U"
-    role_perms = RBAC_MATRIX.get(role, {})
-    if permiso_requerido not in role_perms.get(
-        "inventario_bodega", set()
-    ) and permiso_requerido not in role_perms.get("finanzas_costos", set()):
-        return JsonResponse(
-            {
-                "error": (
-                    f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' ({permiso_requerido})."
+        q = sanitize_text_input(str(request.GET.get("q", "")).strip()).lower()
+        clientes: list[dict[str, Any]] = []
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        id_cliente,
+                        nombres,
+                        apellidos,
+                        rut,
+                        correo_electronico,
+                        telefono,
+                        direccion,
+                        activo
+                    FROM cliente
+                    ORDER BY id_cliente ASC;
+                    """
                 )
-            },
-            status=403,
+                for row in cursor.fetchall():
+                    nombres_val = row[1] or ""
+                    apellidos_val = row[2] or ""
+                    nombre_completo = f"{nombres_val} {apellidos_val}".strip()
+                    activo_bool = bool(row[7]) if row[7] is not None else True
+                    item = {
+                        "id": row[0],
+                        "id_cliente": row[0],
+                        "nombres": nombres_val,
+                        "apellidos": apellidos_val,
+                        "nombre_razon_social": nombre_completo,
+                        "razon_social": nombre_completo,
+                        "nombre": nombre_completo,
+                        "rut": row[3] or "",
+                        "correo_electronico": row[4] or "",
+                        "correo": row[4] or "",
+                        "email": row[4] or "",
+                        "telefono": row[5] or "",
+                        "direccion": row[6] or "",
+                        "activo": activo_bool,
+                        "estado": "Activo" if activo_bool else "Inactivo",
+                    }
+                    if not q or any(
+                        q in str(item[campo]).lower()
+                        for campo in (
+                            "nombres",
+                            "apellidos",
+                            "nombre_razon_social",
+                            "rut",
+                            "correo_electronico",
+                            "telefono",
+                            "direccion",
+                        )
+                    ):
+                        clientes.append(item)
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al consultar clientes en BD: {exc}"}, status=500
+            )
+
+        return JsonResponse(
+            {"clientes": clientes, "total": len(clientes)}, status=200
         )
 
-    cols_prov = _columnas_tabla_pg("proveedor")
-    pk_col = "id_proveedor" if "id_proveedor" in cols_prov else "id"
+    if request.method == "POST":
+        role_perms = RBAC_MATRIX.get(role, {})
+        modulo_ok = (
+            "C" in role_perms.get("obras_mantencion", set())
+            or "C" in role_perms.get("inventario_bodega", set())
+            or "C" in role_perms.get("finanzas_costos", set())
+        )
+        if not modulo_ok:
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en clientes (C)."},
+                status=403,
+            )
 
-    raw_usr = (
-        getattr(request, "jwt_user_id", None)
-        or getattr(request, "id_usuario", None)
-        or (request.session.get("id_usuario") if hasattr(request, "session") else None)
-    )
-    id_usr: int | None = None
-    if raw_usr is not None:
-        try:
-            id_usr = int(str(raw_usr).strip())
-        except (TypeError, ValueError):
-            id_usr = None
-
-    if not id_usr:
-        try:
-            id_usr = int(_resolver_id_usuario_despacho(request) or 1)
-        except (TypeError, ValueError):
-            id_usr = 1
-
-    if request.method == "DELETE":
-        data: dict[str, Any] = {"activo": False}
-    else:
         try:
             data = json.loads(request.body.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             return JsonResponse({"error": "JSON inválido."}, status=400)
 
-    updates: list[str] = []
-    params: list[Any] = []
-    limites = {"razon_social": 150, "rut": 12, "telefono": 9, "direccion": 200}
-    for campo, max_len in limites.items():
-        if campo in data and campo in cols_prov:
-            val_limpio = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
-            updates.append(f"{campo} = %s")
-            params.append(val_limpio)
-
-    if "activo" in data and "activo" in cols_prov:
-        updates.append("activo = %s")
-        params.append(bool(data["activo"]))
-
-    correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
-    if correo_raw is not None:
-        correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:100]
-        if "correo_electronico" in cols_prov:
-            updates.append("correo_electronico = %s")
-            params.append(correo_limpio)
-        elif "correo" in cols_prov:
-            updates.append("correo = %s")
-            params.append(correo_limpio)
-
-    if not updates:
-        return JsonResponse({"id_proveedor": id_proveedor}, status=200)
-
-    params.append(id_proveedor)
-    try:
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE proveedor SET {', '.join(updates)} WHERE {pk_col} = %s;",
-                    params,
+        nombres_raw = sanitize_text_input(
+            str(
+                data.get(
+                    "nombres",
+                    data.get(
+                        "nombre_razon_social",
+                        data.get("razon_social", data.get("nombre", "")),
+                    ),
                 )
-        return JsonResponse(
-            {
-                "id": id_proveedor,
-                "id_proveedor": id_proveedor,
-                "actualizado": True,
-                "mensaje": "Proveedor actualizado correctamente.",
-            },
-            status=200,
+            ).strip()
         )
-    except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar proveedor: {exc}"}, status=500)
+        apellidos_raw = sanitize_text_input(str(data.get("apellidos", "")).strip())
 
+        if not apellidos_raw and " " in nombres_raw:
+            partes = nombres_raw.split(" ", 1)
+            nombres = partes[0].strip()
+            apellidos = partes[1].strip()
+        else:
+            nombres = nombres_raw
+            apellidos = apellidos_raw or "-"
 
-@csrf_exempt
-def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva un cliente."""
-    from django.db import transaction
-
-    role = getattr(request, "jwt_role", None)
-    if not role:
-        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
-
-    if request.method not in ("PUT", "PATCH", "DELETE"):
-        return JsonResponse({"error": "Método no permitido."}, status=405)
-
-    permiso_requerido = "D" if request.method == "DELETE" else "U"
-    perms_obras = RBAC_MATRIX.get(role, {}).get("obras_mantencion", set())
-    perms_bod = RBAC_MATRIX.get(role, {}).get("inventario_bodega", set())
-    if permiso_requerido not in perms_obras and permiso_requerido not in perms_bod:
-        return JsonResponse(
-            {"error": f"Acceso denegado para rol '{role}' en clientes ({permiso_requerido})."},
-            status=403,
+        rut = sanitize_text_input(str(data.get("rut", "")).strip())
+        correo = sanitize_text_input(
+            str(
+                data.get("correo_electronico", data.get("correo", data.get("email", "")))
+            ).strip()
         )
+        telefono = sanitize_text_input(str(data.get("telefono", "")).strip())
+        direccion = sanitize_text_input(str(data.get("direccion", "")).strip())
 
-    cols_cli = _columnas_tabla_pg("cliente")
-    pk_col = "id_cliente" if "id_cliente" in cols_cli else "id"
-    id_usr = _resolver_id_usuario_despacho(request) or 1
+        if not nombres or not rut:
+            return JsonResponse(
+                {"error": "Nombre/Razón social y RUT son obligatorios."}, status=400
+            )
 
-    if request.method == "DELETE":
-        data: dict[str, Any] = {"activo": False}
-    else:
         try:
-            data = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "JSON inválido."}, status=400)
-
-    updates: list[str] = []
-    params: list[Any] = []
-
-    if "nombres" in data or "apellidos" in data:
-        if "nombres" in data and "nombres" in cols_cli:
-            updates.append("nombres = %s")
-            params.append(sanitize_text_input(str(data["nombres"] or "").strip())[:100])
-        if "apellidos" in data and "apellidos" in cols_cli:
-            updates.append("apellidos = %s")
-            params.append(sanitize_text_input(str(data["apellidos"] or "").strip())[:100])
-    else:
-        nombre_full = data.get("nombre_razon_social", data.get("razon_social", data.get("nombre")))
-        if nombre_full is not None:
-            nombre_limpio = sanitize_text_input(str(nombre_full or "").strip())
-            if "nombres" in cols_cli and "apellidos" in cols_cli:
-                if " " in nombre_limpio:
-                    nom_p, ape_p = nombre_limpio.split(" ", 1)
-                else:
-                    nom_p, ape_p = nombre_limpio, "-"
-                updates.append("nombres = %s")
-                params.append(nom_p.strip()[:100])
-                updates.append("apellidos = %s")
-                params.append(ape_p.strip()[:100])
-            elif "razon_social" in cols_cli:
-                updates.append("razon_social = %s")
-                params.append(nombre_limpio[:150])
-            elif "nombre" in cols_cli:
-                updates.append("nombre = %s")
-                params.append(nombre_limpio[:150])
-
-    limites = {"rut": 20, "telefono": 30, "direccion": 200}
-    for campo, max_len in limites.items():
-        if campo in data and campo in cols_cli:
-            updates.append(f"{campo} = %s")
-            params.append(sanitize_text_input(str(data[campo] or "").strip())[:max_len])
-
-    if "activo" in data and "activo" in cols_cli:
-        updates.append("activo = %s")
-        params.append(bool(data["activo"]))
-
-    correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
-    if correo_raw is not None:
-        correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:120]
-        if "correo_electronico" in cols_cli:
-            updates.append("correo_electronico = %s")
-            params.append(correo_limpio)
-        elif "correo" in cols_cli:
-            updates.append("correo = %s")
-            params.append(correo_limpio)
-
-    if not updates:
-        return JsonResponse({"id_cliente": id_cliente}, status=200)
-
-    params.append(id_cliente)
-    try:
-        with transaction.atomic():
             with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
                 cursor.execute(
-                    f"UPDATE cliente SET {', '.join(updates)} WHERE {pk_col} = %s;",
-                    params,
+                    """
+                    INSERT INTO cliente (
+                        nombres, apellidos, rut, correo_electronico, telefono, direccion, activo
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, TRUE)
+                    RETURNING id_cliente;
+                    """,
+                    [
+                        nombres[:100],
+                        apellidos[:100],
+                        rut[:12],
+                        correo[:100],
+                        telefono[:9],
+                        direccion[:200],
+                    ],
                 )
+                id_cliente_bd = int(cursor.fetchone()[0])
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al guardar cliente en BD: {exc}"}, status=500
+            )
+
+        nombre_completo = f"{nombres} {apellidos}".strip()
+        nuevo_cliente = {
+            "id": id_cliente_bd,
+            "id_cliente": id_cliente_bd,
+            "nombres": nombres,
+            "apellidos": apellidos,
+            "nombre_razon_social": nombre_completo,
+            "razon_social": nombre_completo,
+            "nombre": nombre_completo,
+            "rut": rut,
+            "correo_electronico": correo,
+            "correo": correo,
+            "telefono": telefono,
+            "direccion": direccion,
+            "activo": True,
+            "estado": "Activo",
+        }
         return JsonResponse(
-            {
-                "id": id_cliente,
-                "id_cliente": id_cliente,
-                "actualizado": True,
-                "mensaje": "Cliente actualizado correctamente.",
-            },
-            status=200,
+            {"cliente": nuevo_cliente, "mensaje": "Cliente registrado correctamente."},
+            status=201,
         )
-    except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar cliente: {exc}"}, status=500)
+
+    return JsonResponse({"error": "Método no permitido."}, status=405)
 
 @csrf_exempt
 def api_facturas(request: Any) -> JsonResponse:
