@@ -739,6 +739,88 @@ def api_proveedores(request: Any) -> JsonResponse:
 
 
 @csrf_exempt
+def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
+    """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva un proveedor."""
+    from django.db import transaction
+
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method not in ("PUT", "PATCH", "DELETE"):
+        return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    permiso_requerido = "D" if request.method == "DELETE" else "U"
+    if permiso_requerido not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        return JsonResponse(
+            {
+                "error": (
+                    f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' ({permiso_requerido})."
+                )
+            },
+            status=403,
+        )
+
+    cols_prov = _columnas_tabla_pg("proveedor")
+    pk_col = "id_proveedor" if "id_proveedor" in cols_prov else "id"
+    id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    if request.method == "DELETE":
+        data: dict[str, Any] = {"activo": False}
+    else:
+        try:
+            data = json.loads(request.body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "JSON inválido."}, status=400)
+
+    updates: list[str] = []
+    params: list[Any] = []
+    limites = {"razon_social": 150, "rut": 20, "telefono": 30, "direccion": 200}
+    for campo, max_len in limites.items():
+        if campo in data and campo in cols_prov:
+            val_limpio = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
+            updates.append(f"{campo} = %s")
+            params.append(val_limpio)
+
+    if "activo" in data and "activo" in cols_prov:
+        updates.append("activo = %s")
+        params.append(bool(data["activo"]))
+
+    correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
+    if correo_raw is not None:
+        correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:120]
+        if "correo_electronico" in cols_prov:
+            updates.append("correo_electronico = %s")
+            params.append(correo_limpio)
+        elif "correo" in cols_prov:
+            updates.append("correo = %s")
+            params.append(correo_limpio)
+
+    if not updates:
+        return JsonResponse({"id_proveedor": id_proveedor}, status=200)
+
+    params.append(id_proveedor)
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                cursor.execute(
+                    f"UPDATE proveedor SET {', '.join(updates)} WHERE {pk_col} = %s;",
+                    params,
+                )
+        return JsonResponse(
+            {
+                "id": id_proveedor,
+                "id_proveedor": id_proveedor,
+                "actualizado": True,
+                "mensaje": "Proveedor actualizado correctamente.",
+            },
+            status=200,
+        )
+    except Exception as exc:
+        return JsonResponse({"error": f"Error PostgreSQL al actualizar proveedor: {exc}"}, status=500)
+
+@csrf_exempt
 def api_clientes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/clientes/ -> lista o registra clientes."""
     role = getattr(request, "jwt_role", None)
