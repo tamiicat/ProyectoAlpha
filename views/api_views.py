@@ -1568,11 +1568,14 @@ def api_usuarios(request: Any) -> JsonResponse:
                     ],
                 )
                 id_usuario_bd = int(cursor.fetchone()[0])
-        except Exception:
-            id_usuario_bd = None
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al registrar usuario en BD: {exc}"},
+                status=400,
+            )
 
         nuevo_usuario = {
-            "id": id_usuario_bd or f"usr_{username or 'nuevo'}",
+            "id": id_usuario_bd,
             "id_usuario": id_usuario_bd,
             "nombres": nombres,
             "apellidos": apellidos,
