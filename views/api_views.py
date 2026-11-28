@@ -1711,17 +1711,27 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
-    id_usr = (
+    raw_usr = (
         getattr(request, "jwt_user_id", None)
         or getattr(request, "id_usuario", None)
         or (request.session.get("id_usuario") if hasattr(request, "session") else None)
     )
+
+    id_usr: int | None = None
+    if raw_usr is not None:
+        try:
+            id_usr = int(str(raw_usr).strip())
+        except (TypeError, ValueError):
+            id_usr = None
+
     if not id_usr:
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT id_usuario FROM usuario WHERE activo = TRUE ORDER BY id_usuario ASC LIMIT 1;")
+                cursor.execute(
+                    "SELECT id_usuario FROM usuario WHERE activo = TRUE ORDER BY id_usuario ASC LIMIT 1;"
+                )
                 row_usr = cursor.fetchone()
-                id_usr = int(row_usr[0]) if row_usr else 1
+                id_usr = int(row_usr[0]) if row_usr and row_usr[0] is not None else 1
         except Exception:
             id_usr = 1
 
