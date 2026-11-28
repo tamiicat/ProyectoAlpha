@@ -610,7 +610,10 @@ def api_proveedores(request: Any) -> JsonResponse:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
     if request.method == "GET":
-        if "R" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "R" not in role_perms.get("inventario_bodega", set()) and "R" not in role_perms.get(
+            "finanzas_costos", set()
+        ):
             return JsonResponse(
                 {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (R)."},
                 status=403,
@@ -661,15 +664,20 @@ def api_proveedores(request: Any) -> JsonResponse:
                         )
                     ):
                         proveedores.append(item)
-        except Exception:
-            proveedores = []
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al consultar proveedores en BD: {exc}"}, status=400
+            )
 
         return JsonResponse(
             {"proveedores": proveedores, "total": len(proveedores)}, status=200
         )
 
     if request.method == "POST":
-        if "C" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "C" not in role_perms.get("inventario_bodega", set()) and "C" not in role_perms.get(
+            "finanzas_costos", set()
+        ):
             return JsonResponse(
                 {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (C)."},
                 status=403,
@@ -695,7 +703,6 @@ def api_proveedores(request: Any) -> JsonResponse:
                 {"error": "Razón social y RUT son obligatorios."}, status=400
             )
 
-        id_proveedor_bd = None
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -708,15 +715,17 @@ def api_proveedores(request: Any) -> JsonResponse:
                     """,
                     [
                         razon_social[:150],
-                        rut[:20],
-                        correo[:120],
-                        telefono[:30],
+                        rut[:12],
+                        correo[:100],
+                        telefono[:9],
                         direccion[:200],
                     ],
                 )
                 id_proveedor_bd = int(cursor.fetchone()[0])
-        except Exception:
-            id_proveedor_bd = None
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al registrar proveedor en BD: {exc}"}, status=400
+            )
 
         nuevo_proveedor = {
             "id": id_proveedor_bd,
@@ -751,7 +760,10 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
     permiso_requerido = "D" if request.method == "DELETE" else "U"
-    if permiso_requerido not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+    role_perms = RBAC_MATRIX.get(role, {})
+    if permiso_requerido not in role_perms.get(
+        "inventario_bodega", set()
+    ) and permiso_requerido not in role_perms.get("finanzas_costos", set()):
         return JsonResponse(
             {
                 "error": (
@@ -763,7 +775,24 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     cols_prov = _columnas_tabla_pg("proveedor")
     pk_col = "id_proveedor" if "id_proveedor" in cols_prov else "id"
-    id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    raw_usr = (
+        getattr(request, "jwt_user_id", None)
+        or getattr(request, "id_usuario", None)
+        or (request.session.get("id_usuario") if hasattr(request, "session") else None)
+    )
+    id_usr: int | None = None
+    if raw_usr is not None:
+        try:
+            id_usr = int(str(raw_usr).strip())
+        except (TypeError, ValueError):
+            id_usr = None
+
+    if not id_usr:
+        try:
+            id_usr = int(_resolver_id_usuario_despacho(request) or 1)
+        except (TypeError, ValueError):
+            id_usr = 1
 
     if request.method == "DELETE":
         data: dict[str, Any] = {"activo": False}
@@ -775,7 +804,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     updates: list[str] = []
     params: list[Any] = []
-    limites = {"razon_social": 150, "rut": 20, "telefono": 30, "direccion": 200}
+    limites = {"razon_social": 150, "rut": 12, "telefono": 9, "direccion": 200}
     for campo, max_len in limites.items():
         if campo in data and campo in cols_prov:
             val_limpio = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
@@ -788,7 +817,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
     if correo_raw is not None:
-        correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:120]
+        correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:100]
         if "correo_electronico" in cols_prov:
             updates.append("correo_electronico = %s")
             params.append(correo_limpio)
@@ -819,6 +848,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
         )
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar proveedor: {exc}"}, status=500)
+
 
 @csrf_exempt
 def api_clientes(request: Any) -> JsonResponse:
