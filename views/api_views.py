@@ -1654,22 +1654,67 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
 
 
 @csrf_exempt
-@require_rbac("inventario_bodega", "U")
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
-    """PUT/PATCH /api/v1/inventario/items/<id_articulo>/ -> actualiza un artículo en BD."""
+    """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina un artículo en BD."""
     from django.db import transaction
 
-    if request.method not in ("PUT", "PATCH"):
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method not in ("PUT", "PATCH", "DELETE"):
         return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    permiso_requerido = "D" if request.method == "DELETE" else "U"
+    if permiso_requerido not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        return JsonResponse(
+            {
+                "error": (
+                    f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' ({permiso_requerido})."
+                )
+            },
+            status=403,
+        )
+
+    cols_art = _columnas_tabla_pg("articulo")
+    pk_col = "id_articulo" if "id_articulo" in cols_art else "id"
+    id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    if request.method == "DELETE":
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                    cursor.execute(
+                        f"SELECT {pk_col} FROM articulo WHERE {pk_col} = %s;",
+                        [id_articulo],
+                    )
+                    if cursor.fetchone() is None:
+                        return JsonResponse({"error": "Artículo no encontrado."}, status=404)
+
+                    if "activo" in cols_art:
+                        cursor.execute(
+                            f"UPDATE articulo SET activo = FALSE WHERE {pk_col} = %s;",
+                            [id_articulo],
+                        )
+                    else:
+                        cursor.execute(
+                            f"DELETE FROM articulo WHERE {pk_col} = %s;",
+                            [id_articulo],
+                        )
+            return JsonResponse(
+                {"id_articulo": id_articulo, "eliminado": True},
+                status=200,
+            )
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error PostgreSQL al eliminar artículo: {exc}"}, status=500
+            )
 
     try:
         data = json.loads(request.body.decode("utf-8") or "{}")
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
-
-    cols_art = _columnas_tabla_pg("articulo")
-    pk_col = "id_articulo" if "id_articulo" in cols_art else "id"
-    id_usr = _resolver_id_usuario_despacho(request) or 1
 
     candidatos: dict[str, Any] = {}
     if "nombre" in data and "nombre" in cols_art:
@@ -1760,7 +1805,6 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
         {"id_articulo": id_articulo, "actualizado": True, **candidatos},
         status=200,
     )
-
 
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
