@@ -1702,6 +1702,97 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
         status=200,
     )
 
+@csrf_exempt
+def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
+    """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita o desactiva categoría."""
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method in ("PUT", "PATCH"):
+        if "U" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+            return JsonResponse({"error": "Acceso denegado (U)."}, status=403)
+        try:
+            data = json.loads(request.body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "JSON inválido."}, status=400)
+
+        nombre = sanitize_text_input(
+            str(data.get("nombre", data.get("nombre_categoria", ""))).strip()
+        )
+        activo = data.get("activo")
+
+        sets: list[str] = []
+        params: list[Any] = []
+        if nombre:
+            sets.append("nombre = %s")
+            params.append(nombre[:200])
+        if isinstance(activo, bool):
+            sets.append("activo = %s")
+            params.append(activo)
+
+        if not sets:
+            return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
+
+        params.append(id_categoria)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    UPDATE categoria
+                    SET {", ".join(sets)}
+                    WHERE id_categoria = %s
+                    RETURNING id_categoria, nombre, activo;
+                    """,
+                    params,
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return JsonResponse({"error": "Categoría no encontrada."}, status=404)
+        except Exception as exc:
+            return JsonResponse({"error": f"Error al actualizar categoría: {exc}"}, status=400)
+
+        return JsonResponse(
+            {
+                "id_categoria": row[0],
+                "nombre": row[1],
+                "activo": row[2],
+                "actualizado": True,
+            },
+            status=200,
+        )
+
+    if request.method == "DELETE":
+        if "D" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+            return JsonResponse({"error": "Acceso denegado (D)."}, status=403)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE categoria
+                    SET activo = FALSE
+                    WHERE id_categoria = %s
+                    RETURNING id_categoria, nombre, activo;
+                    """,
+                    [id_categoria],
+                )
+                row = cursor.fetchone()
+                if not row:
+                    return JsonResponse({"error": "Categoría no encontrada."}, status=404)
+        except Exception as exc:
+            return JsonResponse({"error": f"Error al desactivar categoría: {exc}"}, status=400)
+
+        return JsonResponse(
+            {
+                "id_categoria": row[0],
+                "nombre": row[1],
+                "activo": row[2],
+                "desactivado": True,
+            },
+            status=200,
+        )
+
+    return JsonResponse({"error": "Método no permitido."}, status=405)
 
 @csrf_exempt
 def api_usuarios(request: Any) -> JsonResponse:
