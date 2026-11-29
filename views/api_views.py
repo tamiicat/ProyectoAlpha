@@ -2738,23 +2738,170 @@ def api_despachos(request: Any) -> JsonResponse:
         )
 
     if request.method == "POST":
+        from django.db import transaction
+
+        role = getattr(request, "jwt_role", None)
+        if not role:
+            return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+        if "C" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (C)."},
+                status=403,
+            )
+
         try:
             data = json.loads(request.body.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             return JsonResponse({"error": "JSON inválido."}, status=400)
 
-        observacion = sanitize_text_input(str(data.get("observacion", "")).strip())
-        return JsonResponse(
-            {
-                "mensaje": "Despacho registrado correctamente.",
-                "despacho": {
-                    "estado": "DESPACHADO",
-                    "observacion": observacion,
-                    **data,
-                },
-            },
-            status=201,
+        id_cliente_raw = data.get("id_cliente") or data.get("cliente_id")
+        id_obra_raw = data.get("id_obra") or data.get("obra_id")
+        fecha_despacho = sanitize_text_input(
+            str(data.get("fecha_despacho") or data.get("fecha") or "").strip()
         )
+        fecha_entrega_raw = data.get("fecha_entrega")
+        fecha_entrega = (
+            sanitize_text_input(str(fecha_entrega_raw).strip())
+            if fecha_entrega_raw not in (None, "")
+            else None
+        )
+        estado_desp = sanitize_text_input(
+            str(data.get("estado") or "pendiente").strip()
+        ).lower()
+        boleta = sanitize_text_input(
+            str(data.get("boleta") or data.get("comprobante") or "").strip()
+        )
+        direccion_entrega = sanitize_text_input(
+            str(data.get("direccion_entrega") or data.get("direccion") or "").strip()
+        )
+        observacion = sanitize_text_input(str(data.get("observacion") or "").strip())
+        detalles = data.get("detalles") or data.get("items") or []
+
+        if not isinstance(detalles, list) or len(detalles) == 0:
+            return JsonResponse(
+                {"error": "Debe incluir al menos un artículo en 'detalles'."},
+                status=400,
+            )
+
+        try:
+            id_cliente = int(id_cliente_raw) if id_cliente_raw not in (None, "") else None
+            id_obra = int(id_obra_raw) if id_obra_raw not in (None, "") else None
+        except (TypeError, ValueError):
+            return JsonResponse(
+                {"error": "id_cliente e id_obra deben ser enteros válidos."},
+                status=400,
+            )
+
+        id_usr = _resolver_id_usuario_despacho(request) or 1
+        cols_desp = _columnas_tabla_pg("despacho")
+        pk_desp = "id_despacho" if "id_despacho" in cols_desp else "id"
+        cols_det = _columnas_tabla_pg("detalle_despacho")
+
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+
+                    candidatos_desp = {
+                        "id_cliente": id_cliente,
+                        "id_usuario": id_usr,
+                        "id_obra": id_obra,
+                        "fecha_despacho": fecha_despacho or None,
+                        "fecha_entrega": fecha_entrega,
+                        "estado": estado_desp,
+                        "boleta": boleta[:255] if boleta else None,
+                        "direccion_entrega": direccion_entrega[:200] if direccion_entrega else None,
+                    }
+                    c_desp = [k for k in candidatos_desp if k in cols_desp]
+                    v_desp = [candidatos_desp[k] for k in c_desp]
+
+                    cursor.execute(
+                        f"INSERT INTO despacho ({', '.join(c_desp)}) VALUES ({', '.join(['%s'] * len(c_desp))}) RETURNING {pk_desp};",
+                        v_desp,
+                    )
+                    id_despacho_bd = int(cursor.fetchone()[0])
+
+                    for det in detalles:
+                        if not isinstance(det, dict):
+                            continue
+                        try:
+                            id_art = int(det.get("id_articulo") or det.get("articulo_id"))
+                            cant = int(det.get("cantidad", 0))
+                        except (TypeError, ValueError):
+                            raise ValueError("id_articulo y cantidad deben ser enteros válidos.")
+
+                        if cant <= 0:
+                            raise ValueError("La cantidad a despachar debe ser mayor a 0.")
+
+                        cursor.execute(
+                            "SELECT stock_actual, precio FROM articulo WHERE id_articulo = %s FOR UPDATE;",
+                            [id_art],
+                        )
+                        row_art = cursor.fetchone()
+                        if not row_art:
+                            raise ValueError(f"Artículo {id_art} no encontrado.")
+
+                        stock_actual = int(row_art[0] or 0)
+                        precio_art = float(row_art[1] or 0.0)
+                        if cant > stock_actual:
+                            raise ValueError(
+                                f"Stock insuficiente para artículo {id_art} (disponible: {stock_actual}, solicitado: {cant})."
+                            )
+
+                        nuevo_stock = stock_actual - cant
+                        nuevo_estado_art = "sin stock" if nuevo_stock <= 0 else "en bodega"
+
+                        cursor.execute(
+                            "UPDATE articulo SET stock_actual = %s, estado = %s WHERE id_articulo = %s;",
+                            [nuevo_stock, nuevo_estado_art, id_art],
+                        )
+
+                        if cols_det:
+                            c_det = [c for c in ("id_despacho", "id_articulo", "cantidad") if c in cols_det]
+                            v_det = [
+                                v
+                                for c, v in (
+                                    ("id_despacho", id_despacho_bd),
+                                    ("id_articulo", id_art),
+                                    ("cantidad", cant),
+                                )
+                                if c in cols_det
+                            ]
+                            cursor.execute(
+                                f"INSERT INTO detalle_despacho ({', '.join(c_det)}) VALUES ({', '.join(['%s'] * len(c_det))});",
+                                v_det,
+                            )
+
+                        _registrar_cardex_sql(
+                            id_articulo=id_art,
+                            id_usuario=id_usr,
+                            tipo_sql="salida",
+                            cantidad=cant,
+                            stock_resultante=nuevo_stock,
+                            costo_unitario=precio_art,
+                        )
+
+            return JsonResponse(
+                {
+                    "mensaje": "Despacho registrado correctamente.",
+                    "id_despacho": id_despacho_bd,
+                    "despacho": {
+                        "id": id_despacho_bd,
+                        "id_despacho": id_despacho_bd,
+                        "estado": estado_desp,
+                        "observacion": observacion,
+                        **data,
+                    },
+                },
+                status=201,
+            )
+        except ValueError as ve:
+            return JsonResponse({"error": str(ve)}, status=400)
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error PostgreSQL al guardar despacho: {exc}"},
+                status=500,
+            )
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
