@@ -231,7 +231,7 @@ const PASOS_POR_ROL = {
       popover: {
         title: 'Panel de Supervisión',
         description:
-          'Revisa autorizaciones pendientes, inventario, cardex, mermas, diagnóstico, obras y reportes financieros.',
+          'Revisa inventario, cardex, mermas, diagnóstico técnico, gestión de obras y reportes financieros.',
         side: 'right',
       },
     },
@@ -240,7 +240,7 @@ const PASOS_POR_ROL = {
       popover: {
         title: 'Control Rápido de Supervisión',
         description:
-          'Accede al instante a autorizaciones pendientes, revisión de mermas, control de obras y movimientos de cardex.',
+          'Accede al instante al inventario general, revisión de mermas, control de obras y movimientos de cardex.',
         side: 'bottom',
       },
     },

@@ -146,7 +146,7 @@ const CONFIG_ROLES = {
     colorAcento: '#f59e0b',
     verValorizacion: true,
     accionesRapidas: [
-      { label: 'Autorizaciones', ruta: '/autorizaciones', icono: 'bi-shield-check', desc: 'Pendientes de aprobar' },
+      { label: 'Ver Inventario', ruta: '/inventario', icono: 'bi-box-seam', desc: 'Stock y alertas' },
       { label: 'Ver Mermas', ruta: '/ver-mermas', icono: 'bi-clipboard-x', desc: 'Revisar pérdidas' },
       { label: 'Gestión de Obras', ruta: '/gestion-obras', icono: 'bi-building-gear', desc: 'Control de avances' },
       { label: 'Cardex', ruta: '/cardex', icono: 'bi-journal-text', desc: 'Historial de stock' },
@@ -155,7 +155,6 @@ const CONFIG_ROLES = {
       {
         grupo: 'Supervisión y Control',
         items: [
-          { label: 'Autorizaciones', ruta: '/autorizaciones', icono: 'bi-shield-check' },
           { label: 'Ver Inventario', ruta: '/inventario', icono: 'bi-box-seam' },
           { label: 'Cardex', ruta: '/cardex', icono: 'bi-journal-text' },
           { label: 'Ver Mermas', ruta: '/ver-mermas', icono: 'bi-clipboard-x' },
