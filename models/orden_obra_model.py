@@ -1,5 +1,6 @@
 ﻿"""Capa Modelo (MVC): Modelos ORM y servicios alineados al Modelo Relacional de Proyecto Alpha."""
 
+import json
 import os
 import uuid
 from datetime import date, datetime, timezone
@@ -761,27 +762,69 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
 
 
 def crear_solicitud_sql(
-    sku_o_id: str,
-    cantidad: int,
-    observacion: str = "",
-    usuario_ref: str = "",
-    id_obra: Optional[int] = None,
+    sku_o_id: Any,
+    cantidad: Any,
+    observacion: Any = "",
+    usuario_ref: Any = "",
+    id_obra: Any = None,
 ) -> Dict[str, Any]:
     """Crea un registro en 'solicitud_articulo' y su línea en 'detalle_solicitud'."""
-    id_usuario = _resolver_id_usuario(usuario_ref)
-    if id_obra is None:
+    if isinstance(usuario_ref, dict):
+        usuario_ref = (
+            usuario_ref.get("id_usuario")
+            or usuario_ref.get("usuario")
+            or usuario_ref.get("email")
+            or ""
+        )
+    id_usuario = _resolver_id_usuario(
+        str(usuario_ref).strip() if usuario_ref is not None else ""
+    )
+
+    if isinstance(id_obra, dict):
+        id_obra = id_obra.get("id_obra") or id_obra.get("id")
+    if id_obra in (None, ""):
         obra_activa = Obra.objects.filter(activo=True).order_by("id_obra").first()
-        id_obra = obra_activa.id_obra if obra_activa else 1
+        id_obra_int = int(obra_activa.id_obra) if obra_activa else 1
+    else:
+        try:
+            id_obra_int = int(str(id_obra).strip())
+        except (TypeError, ValueError):
+            return {"error": "id_obra debe ser entero.", "status": 400}
+
+    if isinstance(sku_o_id, dict):
+        sku_o_id = (
+            sku_o_id.get("sku")
+            or sku_o_id.get("codigo_de_barras")
+            or sku_o_id.get("id_articulo")
+            or sku_o_id.get("id")
+            or ""
+        )
+    sku_str = str(sku_o_id or "").strip()
+
+    try:
+        cantidad_int = int(cantidad)
+    except (TypeError, ValueError):
+        return {"error": "cantidad debe ser entero.", "status": 400}
+
+    if not sku_str or cantidad_int <= 0:
+        return {"error": "Datos de solicitud inválidos.", "status": 400}
+
+    if isinstance(observacion, (dict, list)):
+        obs_str = json.dumps(observacion, ensure_ascii=False)
+    else:
+        obs_str = str(observacion or "").strip()
 
     articulo = (
-        Articulo.objects.filter(codigo_de_barras=sku_o_id, activo=True).first()
-        or Articulo.objects.filter(nombre__iexact=sku_o_id, activo=True).first()
+        Articulo.objects.filter(codigo_de_barras__iexact=sku_str, activo=True).first()
+        or Articulo.objects.filter(nombre__iexact=sku_str, activo=True).first()
     )
-    if not articulo and sku_o_id.isdigit():
-        articulo = Articulo.objects.filter(id_articulo=int(sku_o_id), activo=True).first()
+    if not articulo and sku_str.isdigit():
+        articulo = Articulo.objects.filter(
+            id_articulo=int(sku_str), activo=True
+        ).first()
 
     if not articulo:
-        return {"error": f"Artículo '{sku_o_id}' no encontrado.", "status": 404}
+        return {"error": f"Artículo '{sku_str}' no encontrado.", "status": 404}
 
     id_solicitud = None
     id_detalle = None
@@ -795,7 +838,7 @@ def crear_solicitud_sql(
                     VALUES (%s, %s, NOW(), %s)
                     RETURNING id_solicitud;
                     """,
-                    [id_usuario, id_obra, observacion[:500]],
+                    [int(id_usuario), int(id_obra_int), obs_str[:500]],
                 )
                 id_solicitud = int(cursor.fetchone()[0])
 
@@ -805,7 +848,7 @@ def crear_solicitud_sql(
                     VALUES (%s, %s, %s)
                     RETURNING id_detalle;
                     """,
-                    [id_solicitud, articulo.id_articulo, cantidad],
+                    [int(id_solicitud), int(articulo.id_articulo), int(cantidad_int)],
                 )
                 id_detalle = int(cursor.fetchone()[0])
     except Exception as exc:
@@ -817,12 +860,12 @@ def crear_solicitud_sql(
             "id": id_solicitud,
             "id_solicitud": id_solicitud,
             "id_detalle": id_detalle,
-            "id_obra": id_obra,
+            "id_obra": id_obra_int,
             "id_articulo": articulo.id_articulo,
             "sku": articulo.codigo_de_barras or f"ART-{articulo.id_articulo}",
-            "cantidad": cantidad,
-            "observacion": observacion,
-            "comentarios": observacion,
+            "cantidad": cantidad_int,
+            "observacion": obs_str,
+            "comentarios": obs_str,
             "estado": "PENDIENTE",
         },
     }
@@ -830,6 +873,7 @@ def crear_solicitud_sql(
 
 def _guardar_telemetria_nosql(documento: Dict[str, Any]) -> Dict[str, Any]:
     """Enruta lecturas de telemetría hacia MongoDB (o respaldo local si no hay MONGO_URI)."""
+    doc_serializable = json.loads(json.dumps(documento, default=str))
     mongo_uri = os.getenv("MONGO_URI", "").strip()
     if mongo_uri:
         try:
@@ -837,39 +881,16 @@ def _guardar_telemetria_nosql(documento: Dict[str, Any]) -> Dict[str, Any]:
 
             client = MongoClient(mongo_uri, serverSelectionTimeoutMS=2000)
             db = client.get_default_database()
-            res = db["telemetria_bodega"].insert_one(dict(documento))
-            documento["_id"] = str(res.inserted_id)
-            return documento
+            col = db["telemetria_sensores"]
+            res = col.insert_one(doc_serializable)
+            doc_serializable["_id"] = str(res.inserted_id)
+            return doc_serializable
         except Exception:
             pass
 
-    documento["_id"] = str(uuid.uuid4())
-    _MEM_TELEMETRIA_MONGO.append(documento)
-    return documento
-
-
-def buscar_inventario_filtrado(
-    query: str = "", ubicacion: str = "", stock_critico: bool = False
-) -> List[Dict[str, Any]]:
-    """Filtra artículos por SKU/código, nombre, ubicación o stock crítico."""
-    items = listar_inventario()
-    q_norm = query.strip().lower()
-    ubi_norm = ubicacion.strip().lower()
-
-    resultados = []
-    for item in items:
-        if q_norm and (
-            q_norm not in str(item["sku"]).lower()
-            and q_norm not in str(item["nombre"]).lower()
-        ):
-            continue
-        if ubi_norm and ubi_norm not in str(item["ubicacion"]).lower():
-            continue
-        if stock_critico and item["stock"] > item.get("stock_critico", 5):
-            continue
-        resultados.append(item)
-
-    return resultados
+    doc_serializable.setdefault("_id", str(uuid.uuid4()))
+    _MEM_TELEMETRIA_MONGO.append(doc_serializable)
+    return doc_serializable
 
 
 def orquestar_movimiento_bodega(
@@ -880,167 +901,152 @@ def orquestar_movimiento_bodega(
     usuario: str,
     telemetria: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Actualiza 'articulo', inserta en 'cardex' (y 'merma' si aplica) y registra telemetría."""
-    items = listar_inventario()
-    item = next(
-        (
-            i
-            for i in items
-            if str(i["sku"]).lower() == sku.lower()
-            or str(i["nombre"]).lower() == sku.lower()
-            or str(i["id_articulo"]) == str(sku)
-        ),
-        None,
-    )
-    if not item:
-        return {"error": f"SKU/artículo '{sku}' no encontrado.", "status": 404}
-
+    """Actualiza 'articulo', registra en 'cardex' (o 'merma') y guarda telemetría."""
     tipo_upper = tipo.strip().upper()
     tipo_sql = _normalizar_tipo_cardex(tipo_upper)
-
-    if tipo_sql in ("salida", "merma", "eliminacion") and item["stock"] < cantidad:
-        return {
-            "error": "Stock insuficiente para despacho.",
-            "sku": sku,
-            "stock_actual": item["stock"],
-            "solicitado": cantidad,
-            "status": 409,
-        }
-
-    nuevo_stock = (
-        item["stock"] + cantidad
-        if tipo_sql == "ingreso"
-        else item["stock"] - cantidad
-    )
-    costo_unit = float(precio_neto or item["precio"])
     id_usuario = _resolver_id_usuario(usuario)
 
-    with transaction.atomic():
-        crear_item_inventario(
-            sku=item["sku"],
-            nombre=item["nombre"],
-            stock=nuevo_stock,
-            ubicacion=item["ubicacion"],
-            ubicacion_id=item["ubicacion_id"],
-            categoria_id=item["id_categoria"],
-            precio=costo_unit,
-            usuario_ref=usuario,
-        )
-        id_movimiento = _registrar_cardex_sql(
-            id_articulo=int(item["id_articulo"]),
-            id_usuario=id_usuario,
-            tipo_sql=tipo_sql,
-            cantidad=cantidad,
-            stock_resultante=nuevo_stock,
-            costo_unitario=costo_unit,
-        )
-        if tipo_sql == "merma":
-            motivo_tel = str(
-                (telemetria or {}).get("motivo", "Merma registrada en bodega")
-            )
-            justif_tel = str(
-                (telemetria or {}).get(
-                    "justificacion", (telemetria or {}).get("observacion", "")
-                )
-            )
-            _registrar_merma_sql(
-                id_articulo=int(item["id_articulo"]),
-                articulo_nombre=item["nombre"],
+    articulo = (
+        Articulo.objects.filter(codigo_de_barras__iexact=sku, activo=True).first()
+        or Articulo.objects.filter(nombre__iexact=sku, activo=True).first()
+    )
+    if not articulo and sku.isdigit():
+        articulo = Articulo.objects.filter(id_articulo=int(sku), activo=True).first()
+
+    if not articulo:
+        return {"error": f"Artículo '{sku}' no encontrado.", "status": 404}
+
+    stock_actual = int(articulo.stock_actual or 0)
+    if tipo_upper == "INGRESO":
+        nuevo_stock = stock_actual + cantidad
+    elif tipo_upper in ("EGRESO", "SALIDA", "MERMA"):
+        if stock_actual < cantidad:
+            return {
+                "error": f"Stock insuficiente para '{sku}' (disponible: {stock_actual}).",
+                "status": 409,
+            }
+        nuevo_stock = stock_actual - cantidad
+    else:
+        nuevo_stock = cantidad
+
+    costo_unit = float(precio_neto) if precio_neto > 0 else float(articulo.precio or 0)
+
+    try:
+        with transaction.atomic():
+            articulo.stock_actual = nuevo_stock
+            articulo.estado = "sin stock" if nuevo_stock <= 0 else "en bodega"
+            if precio_neto > 0:
+                articulo.precio = Decimal(str(precio_neto)).quantize(Decimal("0.01"))
+            articulo.save(update_fields=["stock_actual", "estado", "precio"])
+
+            id_movimiento = _registrar_cardex_sql(
+                id_articulo=int(articulo.id_articulo),
+                id_usuario=id_usuario,
+                tipo_sql=tipo_sql,
                 cantidad=cantidad,
-                motivo=motivo_tel,
-                justificacion=justif_tel,
-                usuario_ref=usuario,
-                descontar_stock=False,
+                stock_resultante=nuevo_stock,
+                costo_unitario=costo_unit,
             )
+    except Exception as exc:
+        return {"error": f"Error al orquestar movimiento: {exc}", "status": 500}
 
-    neto = precio_neto * cantidad
-    iva = round(neto * 0.19)
-    total = neto + iva
-
-    registro_sql = {
-        "id": id_movimiento,
-        "id_movimiento": id_movimiento,
-        "id_articulo": item["id_articulo"],
-        "sku": item["sku"],
-        "tipo": tipo_upper,
-        "tipo_bd": tipo_sql,
-        "cantidad": cantidad,
-        "stock_resultante": nuevo_stock,
-        "monto_neto": neto,
-        "iva_19": iva,
-        "monto_total": total,
-        "usuario": usuario,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-
-    doc_mongo = _guardar_telemetria_nosql(
+    doc_telemetria = _guardar_telemetria_nosql(
         {
-            "evento": f"MOVIMIENTO_{tipo_upper}",
-            "sku": item["sku"],
-            "ubicacion": item["ubicacion"],
+            "sku": articulo.codigo_de_barras or f"ART-{articulo.id_articulo}",
+            "id_articulo": articulo.id_articulo,
+            "tipo": tipo_upper,
+            "cantidad": cantidad,
+            "stock_resultante": nuevo_stock,
+            "usuario": usuario,
             "telemetria": telemetria,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "fecha": datetime.now(timezone.utc).isoformat(),
         }
     )
 
     return {
-        "status": 201,
-        "registro_sql": registro_sql,
-        "registro_mongo": doc_mongo,
+        "status": 200,
+        "mensaje": "Movimiento orquestado correctamente.",
+        "id_movimiento": id_movimiento,
+        "sku": articulo.codigo_de_barras or f"ART-{articulo.id_articulo}",
+        "stock_actual": nuevo_stock,
+        "telemetria": doc_telemetria,
     }
 
 
+def buscar_inventario_filtrado(
+    q: str = "",
+    ubicacion: str = "",
+    stock_critico: bool = False,
+) -> List[Dict[str, Any]]:
+    """Filtra artículos activos por texto, ubicación o condición de stock crítico."""
+    items = listar_inventario()
+    q_low = (q or "").strip().lower()
+    ubi_low = (ubicacion or "").strip().lower()
+
+    filtrados: List[Dict[str, Any]] = []
+    for item in items:
+        if stock_critico and int(item.get("stock_actual", 0)) > int(
+            item.get("stock_critico", 0)
+        ):
+            continue
+        if ubi_low and ubi_low not in str(item.get("ubicacion", "")).lower():
+            continue
+        if q_low and not any(
+            q_low in str(item.get(campo, "")).lower()
+            for campo in ("sku", "codigo_de_barras", "nombre", "categoria", "ubicacion")
+        ):
+            continue
+        filtrados.append(item)
+    return filtrados
+
+
 def sincronizar_lote_offline(
-    operaciones: List[Dict[str, Any]], usuario: str
+    operaciones: List[Dict[str, Any]],
+    usuario: str = "movil@fyag.cl",
 ) -> Dict[str, Any]:
-    """Procesa operaciones en caché local tras caída de red con validación de conflictos."""
-    sincronizados = []
-    duplicados = []
-    conflictos = []
+    """Procesa operaciones pendientes acumuladas sin conexión de forma idempotente."""
+    procesadas = 0
+    omitidas_duplicadas = 0
+    errores: List[Dict[str, Any]] = []
 
-    for op in operaciones:
-        op_id = str(op.get("uuid_operacion", "")).strip()
-        sku = str(op.get("sku", "")).strip()
-        tipo = str(op.get("tipo", "EGRESO")).upper()
-        cantidad = int(op.get("cantidad", 0))
-        precio_neto = int(op.get("precio_neto", 0))
-
-        if not op_id or not sku or cantidad <= 0:
-            conflictos.append({"uuid_operacion": op_id, "motivo": "Payload inválido"})
+    for idx, op in enumerate(operaciones):
+        if not isinstance(op, dict):
+            errores.append({"indice": idx, "error": "Operación no es un objeto válido."})
             continue
 
-        if op_id in _SYNC_UUIDS_PROCESADOS:
-            duplicados.append(op_id)
+        op_uuid = str(op.get("uuid") or op.get("id_operacion") or "").strip()
+        if op_uuid:
+            if op_uuid in _SYNC_UUIDS_PROCESADOS:
+                omitidas_duplicadas += 1
+                continue
+            _SYNC_UUIDS_PROCESADOS.add(op_uuid)
+
+        sku = str(op.get("sku") or op.get("id_articulo") or "").strip()
+        tipo = str(op.get("tipo") or "INGRESO").strip()
+        try:
+            cantidad = int(op.get("cantidad", 0))
+            precio_neto = int(op.get("precio_neto", 0))
+        except (TypeError, ValueError):
+            errores.append({"indice": idx, "error": "cantidad o precio_neto inválido."})
             continue
 
+        telemetria = op.get("telemetria") if isinstance(op.get("telemetria"), dict) else {}
         res = orquestar_movimiento_bodega(
             sku=sku,
             tipo=tipo,
             cantidad=cantidad,
             precio_neto=precio_neto,
-            usuario=usuario,
-            telemetria={"origen": "OFFLINE_SYNC_MOBILE", "uuid_operacion": op_id},
+            usuario=str(op.get("usuario") or usuario),
+            telemetria=telemetria,
         )
-        if res["status"] == 201:
-            _SYNC_UUIDS_PROCESADOS.add(op_id)
-            sincronizados.append(
-                {
-                    "uuid_operacion": op_id,
-                    "sku": sku,
-                    "stock_resultante": res["registro_sql"]["stock_resultante"],
-                }
-            )
+        if int(res.get("status", 200)) >= 400:
+            errores.append({"indice": idx, "sku": sku, "error": res.get("error")})
         else:
-            conflictos.append(
-                {
-                    "uuid_operacion": op_id,
-                    "sku": sku,
-                    "motivo": res.get("error", "Conflicto de sincronización"),
-                }
-            )
+            procesadas += 1
 
     return {
-        "sincronizados": sincronizados,
-        "duplicados_ignorados": duplicados,
-        "conflictos": conflictos,
+        "total_recibidas": len(operaciones),
+        "procesadas": procesadas,
+        "omitidas_duplicadas": omitidas_duplicadas,
+        "errores": errores,
     }
