@@ -31,7 +31,7 @@ RBAC_MATRIX: Dict[str, Dict[str, Set[str]]] = {
     },
     "TECNICO": {
         "inventario_bodega": {"R", "U"},
-        "obras_mantencion": {"R", "U"},
+        "obras_mantencion": {"C", "R", "U"},
         "finanzas_costos": set(),
         "usuarios_roles": set(),
         "autorizaciones": {"C", "R"},
