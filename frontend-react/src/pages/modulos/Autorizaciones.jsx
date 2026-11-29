@@ -1,181 +1,531 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
 
 export default function Autorizaciones() {
     const navigate = useNavigate();
-    const [solicitudes, setSolicitudes] = useState([]);
-    const [filtroEstado, setFiltroEstado] = useState('PENDIENTE');
-    const [cargando, setCargando] = useState(true);
-    const [procesandoId, setProcesandoId] = useState(null);
-    const [aviso, setAviso] = useState(null);
 
-    const cargarAutorizaciones = useCallback(async () => {
+    const [pestanaActiva, setPestanaActiva] = useState('solicitudes'); // 'solicitudes' | 'autorizaciones'
+
+    const [solicitudesArticulos, setSolicitudesArticulos] = useState([]);
+    const [autorizaciones, setAutorizaciones] = useState([]);
+    const [cargando, setCargando] = useState(true);
+    const [errorCarga, setErrorCarga] = useState('');
+    const [guardando, setGuardando] = useState(false);
+    const [errorModal, setErrorModal] = useState('');
+
+    const [busqueda, setBusqueda] = useState('');
+    const [filtroEstado, setFiltroEstado] = useState('');
+    const [solicitudActiva, setSolicitudActiva] = useState(null);
+    const [tipoModal, setTipoModal] = useState(''); // 'solicitud' | 'autorizacion'
+    const [accionModal, setAccionModal] = useState(''); // 'aprobada' | 'rechazada'
+    const [observacionesRespuesta, setObservacionesRespuesta] = useState('');
+
+    const cargarDatos = async () => {
         setCargando(true);
-        try {
-            const query = filtroEstado !== 'TODOS' ? `?estado=${filtroEstado}` : '';
-            const res = await apiFetch(`/autorizaciones/${query}`);
-            setSolicitudes(Array.isArray(res?.autorizaciones) ? res.autorizaciones : []);
-        } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al cargar autorizaciones.' });
-        } finally {
-            setCargando(false);
+        setErrorCarga('');
+
+        const [resSolicitudes, resAutorizaciones] = await Promise.allSettled([
+            apiFetch('/solicitudes/'),
+            apiFetch('/autorizaciones/')
+        ]);
+
+        const errores = [];
+
+        if (resSolicitudes.status === 'fulfilled') {
+            const data = resSolicitudes.value;
+            const lista = Array.isArray(data) ? data : (data.solicitudes || data.results || data.items || []);
+            const normalizadas = lista.map((item, idx) => ({
+                id_solicitud: item.id_solicitud ?? item.id ?? idx + 1,
+                sku: item.sku ?? item.codigo_de_barras ?? item.articulo_sku ?? '-',
+                articulo_nombre: item.articulo_nombre ?? item.nombre_articulo ?? item.nombre ?? '',
+                cantidad: Number(item.cantidad ?? 1),
+                observacion: item.observacion ?? item.observaciones ?? item.motivo ?? '',
+                solicitante_nombre: item.solicitante_nombre ?? item.usuario_nombre ?? item.tecnico ?? 'Técnico FYAG',
+                fecha_solicitud: item.fecha_solicitud ?? item.created_at ?? item.fecha ?? '',
+                estado: (item.estado ?? 'pendiente').toLowerCase()
+            }));
+            setSolicitudesArticulos(normalizadas);
+        } else {
+            setSolicitudesArticulos([]);
+            errores.push(`Solicitudes: ${resSolicitudes.reason?.message || 'Error al cargar'}`);
         }
-    }, [filtroEstado]);
+
+        if (resAutorizaciones.status === 'fulfilled') {
+            const data = resAutorizaciones.value;
+            const lista = Array.isArray(data) ? data : (data.autorizaciones || data.results || []);
+            const normalizadas = lista.map((item, idx) => ({
+                id_autorizacion: item.id_autorizacion ?? item.id ?? idx + 1,
+                id_usuario_solicitante: item.id_usuario_solicitante ?? item.id_solicitante ?? null,
+                solicitante_nombre: item.solicitante_nombre ?? item.solicitante ?? 'Usuario FYAG',
+                id_usuario_autorizador: item.id_usuario_autorizador ?? item.id_autorizador ?? null,
+                autorizador_nombre: item.autorizador_nombre ?? item.autorizador ?? null,
+                modulo: item.modulo ?? item.tabla_afectada ?? 'General',
+                id_registro: item.id_registro ?? item.id_movimiento ?? '-',
+                accion: (item.accion ?? 'modificacion').toLowerCase(),
+                motivo: item.motivo ?? item.justificacion ?? '',
+                fecha_solicitud: item.fecha_solicitud ?? item.created_at ?? '',
+                fecha_respuesta: item.fecha_respuesta ?? item.fecha_resolucion ?? null,
+                estado: (item.estado ?? 'pendiente').toLowerCase(),
+                observaciones: item.observaciones ?? ''
+            }));
+            setAutorizaciones(normalizadas);
+        } else {
+            setAutorizaciones([]);
+            errores.push(`Autorizaciones: ${resAutorizaciones.reason?.message || 'Error al cargar'}`);
+        }
+
+        if (errores.length > 0) {
+            setErrorCarga(errores.join(' | '));
+        }
+
+        setCargando(false);
+    };
 
     useEffect(() => {
-        cargarAutorizaciones();
-    }, [cargarAutorizaciones]);
+        cargarDatos();
+    }, []);
 
-    const handleResolver = async (idAutorizacion, estado) => {
-        setProcesandoId(idAutorizacion);
+    const obtenerBadgeEstado = (estado) => {
+        const estilos = {
+            pendiente: { clase: 'bg-warning bg-opacity-10 text-warning border-warning', texto: 'Pendiente' },
+            aprobada: { clase: 'bg-success bg-opacity-10 text-success border-success', texto: 'Aprobada' },
+            aprobado: { clase: 'bg-success bg-opacity-10 text-success border-success', texto: 'Aprobada' },
+            rechazada: { clase: 'bg-danger bg-opacity-10 text-danger border-danger', texto: 'Rechazada' },
+            rechazado: { clase: 'bg-danger bg-opacity-10 text-danger border-danger', texto: 'Rechazada' }
+        };
+        const config = estilos[estado] || { clase: 'bg-secondary bg-opacity-10 text-secondary border-secondary', texto: estado };
+        return <span className={`badge border ${config.clase}`}>{config.texto}</span>;
+    };
+
+    const obtenerBadgeAccion = (accion) => {
+        if (accion === 'eliminacion' || accion === 'eliminar') {
+            return <span className="badge bg-danger bg-opacity-10 text-danger border border-danger">Eliminación</span>;
+        }
+        return <span className="badge bg-info bg-opacity-10 text-info border border-info">Modificación</span>;
+    };
+
+    const solicitudesFiltradas = solicitudesArticulos.filter((item) => {
+        const coincideEstado = filtroEstado === '' || item.estado === filtroEstado;
+        const termino = busqueda.toLowerCase();
+        const coincideBusqueda =
+            String(item.id_solicitud).includes(termino) ||
+            String(item.sku).toLowerCase().includes(termino) ||
+            item.articulo_nombre.toLowerCase().includes(termino) ||
+            item.observacion.toLowerCase().includes(termino) ||
+            item.solicitante_nombre.toLowerCase().includes(termino);
+        return coincideEstado && coincideBusqueda;
+    });
+
+    const autorizacionesFiltradas = autorizaciones.filter((item) => {
+        const coincideEstado = filtroEstado === '' || item.estado === filtroEstado;
+        const termino = busqueda.toLowerCase();
+        const coincideBusqueda =
+            item.solicitante_nombre.toLowerCase().includes(termino) ||
+            item.modulo.toLowerCase().includes(termino) ||
+            item.motivo.toLowerCase().includes(termino) ||
+            String(item.id_autorizacion).includes(termino) ||
+            String(item.id_registro).includes(termino);
+        return coincideEstado && coincideBusqueda;
+    });
+
+    const handleAbrirRespuesta = (item, decision, tipo) => {
+        setSolicitudActiva(item);
+        setTipoModal(tipo);
+        setAccionModal(decision);
+        setObservacionesRespuesta('');
+        setErrorModal('');
+    };
+
+    const handleConfirmarRespuesta = async (e) => {
+        e.preventDefault();
+        if (!solicitudActiva) return;
+
+        setGuardando(true);
+        setErrorModal('');
+
+        const endpoint =
+            tipoModal === 'solicitud'
+                ? `/solicitudes/${solicitudActiva.id_solicitud}/`
+                : `/autorizaciones/${solicitudActiva.id_autorizacion}/`;
+
+        const payload = {
+            estado: accionModal,
+            observaciones: observacionesRespuesta.trim()
+        };
+
         try {
-            const res = await apiFetch('/autorizaciones/', {
-                method: 'POST',
-                body: JSON.stringify({
-                    id_autorizacion: idAutorizacion,
-                    estado, // 'APROBADA' o 'RECHAZADA'
-                }),
+            await apiFetch(endpoint, {
+                method: 'PATCH',
+                body: JSON.stringify(payload)
             });
-            setAviso({
-                tipo: estado === 'APROBADA' ? 'success' : 'secondary',
-                mensaje: res?.mensaje || `Solicitud ${estado.toLowerCase()} correctamente.`,
-            });
-            await cargarAutorizaciones();
+
+            setSolicitudActiva(null);
+            setTipoModal('');
+            setAccionModal('');
+            setObservacionesRespuesta('');
+            await cargarDatos();
         } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'No se pudo procesar la autorización.' });
+            setErrorModal(err?.message || 'No se pudo registrar la respuesta en el servidor.');
         } finally {
-            setProcesandoId(null);
+            setGuardando(false);
         }
     };
 
+    const pendientesSolicitudes = solicitudesArticulos.filter((s) => s.estado === 'pendiente').length;
+    const pendientesAutorizaciones = autorizaciones.filter((a) => a.estado === 'pendiente').length;
+
     return (
-        <div className="container py-4">
-            <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                <div>
-                    <h2 className="fw-bold text-dark mb-1">Autorizaciones del Administrador</h2>
-                    <p className="text-muted small mb-0">
-                        Revise la justificación y apruebe o rechace las solicitudes de modificación o eliminación.
-                    </p>
+        <div className="container-xl mt-5 mb-5">
+            <div className="shadow-lg" style={{ borderRadius: '25px', overflow: 'hidden' }}>
+                <div className="d-flex flex-column flex-md-row justify-content-between align-items-center p-4 px-5" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
+                    <div className="d-flex align-items-center mb-3 mb-md-0">
+                        <img src="/img/logo-fyag.png" alt="Logo FYAG" style={{ height: '60px', objectFit: 'contain' }} />
+                        <div className="ms-4">
+                            <h3 className="mb-0 fw-semibold">Autorizaciones</h3>
+                            <span className="small opacity-75">Aprobación de solicitudes de artículos y cambios en registros</span>
+                        </div>
+                    </div>
+                    <div>
+                        <button type="button" onClick={() => navigate(-1)} className="btn btn-outline-light rounded-pill px-4 fw-semibold">
+                            Volver al menú
+                        </button>
+                    </div>
                 </div>
-                <div className="d-flex gap-2">
-                    <select
-                        className="form-select rounded-pill"
-                        value={filtroEstado}
-                        onChange={(e) => setFiltroEstado(e.target.value)}
-                    >
-                        <option value="PENDIENTE">Pendientes</option>
-                        <option value="APROBADA">Aprobadas</option>
-                        <option value="RECHAZADA">Rechazadas</option>
-                        <option value="TODOS">Todas</option>
-                    </select>
-                    <button className="btn btn-outline-secondary rounded-pill px-4" onClick={() => navigate(-1)}>
-                        Volver
-                    </button>
-                </div>
-            </div>
 
-            {aviso && (
-                <div className={`alert alert-${aviso.tipo} alert-dismissible fade show`} role="alert">
-                    {aviso.mensaje}
-                    <button type="button" className="btn-close" onClick={() => setAviso(null)}></button>
-                </div>
-            )}
+                <div className="bg-white p-4 p-md-5 border-top-0">
+                    {errorCarga && (
+                        <div className="alert alert-danger d-flex justify-content-between align-items-center mb-4" role="alert">
+                            <span>{errorCarga}</span>
+                            <button type="button" onClick={cargarDatos} className="btn btn-sm btn-outline-danger ms-3">
+                                Reintentar
+                            </button>
+                        </div>
+                    )}
 
-            <div className="card border-0 shadow-sm" style={{ borderRadius: '18px', overflow: 'hidden' }}>
-                <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
-                        <thead className="table-light">
-                            <tr>
-                                <th>ID</th>
-                                <th>Fecha</th>
-                                <th>Solicitante</th>
-                                <th>Tabla / Módulo</th>
-                                <th>Acción</th>
-                                <th>Motivo y Justificación</th>
-                                <th>Estado</th>
-                                <th className="text-end">Resolución</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {cargando ? (
-                                <tr>
-                                    <td colSpan="8" className="text-center py-4 text-muted">Cargando solicitudes...</td>
-                                </tr>
-                            ) : solicitudes.length === 0 ? (
-                                <tr>
-                                    <td colSpan="8" className="text-center py-4 text-muted">No hay solicitudes en este estado.</td>
-                                </tr>
-                            ) : (
-                                solicitudes.map((sol) => {
-                                    const idAut = sol.id_autorizacion || sol.id;
-                                    const esPendiente = (sol.estado || '').toUpperCase() === 'PENDIENTE';
-                                    const esEliminacion = (sol.accion || '').toUpperCase().includes('ELIM');
+                    {/* Pestañas */}
+                    <ul className="nav nav-pills mb-4 gap-2">
+                        <li className="nav-item">
+                            <button
+                                type="button"
+                                onClick={() => setPestanaActiva('solicitudes')}
+                                className={`nav-link rounded-pill fw-semibold ${pestanaActiva === 'solicitudes' ? 'active' : 'bg-light text-dark'}`}
+                                style={pestanaActiva === 'solicitudes' ? { backgroundColor: '#2b3d52' } : {}}
+                            >
+                                Solicitudes de Artículos
+                                <span className="badge bg-warning text-dark ms-2">{pendientesSolicitudes}</span>
+                            </button>
+                        </li>
+                        <li className="nav-item">
+                            <button
+                                type="button"
+                                onClick={() => setPestanaActiva('autorizaciones')}
+                                className={`nav-link rounded-pill fw-semibold ${pestanaActiva === 'autorizaciones' ? 'active' : 'bg-light text-dark'}`}
+                                style={pestanaActiva === 'autorizaciones' ? { backgroundColor: '#2b3d52' } : {}}
+                            >
+                                Autorizaciones de Registros
+                                <span className="badge bg-secondary ms-2">{pendientesAutorizaciones}</span>
+                            </button>
+                        </li>
+                    </ul>
 
-                                    return (
-                                        <tr key={idAut}>
-                                            <td className="fw-semibold">#{idAut}</td>
-                                            <td className="small">{sol.fecha_solicitud || sol.fecha}</td>
-                                            <td>{sol.solicitante}</td>
-                                            <td>
-                                                <span className="badge bg-light text-dark border text-uppercase">
-                                                    {sol.tabla_afectada || sol.modulo}
-                                                </span>
-                                            </td>
-                                            <td>
-                                                <span className={`badge ${esEliminacion ? 'bg-danger' : 'bg-warning text-dark'}`}>
-                                                    {sol.accion}
-                                                </span>
-                                            </td>
-                                            <td style={{ maxWidth: '320px' }}>
-                                                <div className="fw-semibold small">{sol.motivo}</div>
-                                                <div className="text-muted small">{sol.justificacion}</div>
-                                            </td>
-                                            <td>
-                                                <span
-                                                    className={`badge ${
-                                                        esPendiente
-                                                            ? 'bg-secondary'
-                                                            : sol.estado === 'APROBADA'
-                                                            ? 'bg-success'
-                                                            : 'bg-danger'
-                                                    }`}
-                                                >
-                                                    {sol.estado}
-                                                </span>
-                                            </td>
-                                            <td className="text-end">
-                                                {esPendiente ? (
-                                                    <div className="d-inline-flex gap-2">
-                                                        <button
-                                                            disabled={procesandoId === idAut}
-                                                            className="btn btn-sm btn-success rounded-pill px-3"
-                                                            onClick={() => handleResolver(idAut, 'APROBADA')}
-                                                        >
-                                                            Aceptar
-                                                        </button>
-                                                        <button
-                                                            disabled={procesandoId === idAut}
-                                                            className="btn btn-sm btn-outline-danger rounded-pill px-3"
-                                                            onClick={() => handleResolver(idAut, 'RECHAZADA')}
-                                                        >
-                                                            Rechazar
-                                                        </button>
-                                                    </div>
-                                                ) : (
-                                                    <span className="text-muted small">
-                                                        {sol.ejecutada ? 'Ejecutada en BD' : 'Resuelta'}
-                                                    </span>
-                                                )}
+                    {/* Filtros */}
+                    <div className="row g-3 mb-4">
+                        <div className="col-12 col-md-8">
+                            <input
+                                type="text"
+                                value={busqueda}
+                                onChange={(e) => setBusqueda(e.target.value)}
+                                className="form-control bg-light border-light shadow-sm"
+                                placeholder={
+                                    pestanaActiva === 'solicitudes'
+                                        ? 'Buscar por ID, SKU, observación o solicitante...'
+                                        : 'Buscar por ID, solicitante, módulo o motivo...'
+                                }
+                            />
+                        </div>
+                        <div className="col-12 col-md-4">
+                            <select
+                                value={filtroEstado}
+                                onChange={(e) => setFiltroEstado(e.target.value)}
+                                className="form-select bg-light border-light shadow-sm text-muted"
+                            >
+                                <option value="">Todos los estados</option>
+                                <option value="pendiente">Pendientes</option>
+                                <option value="aprobada">Aprobadas</option>
+                                <option value="rechazada">Rechazadas</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {/* TABLA 1: SOLICITUDES DE ARTÍCULOS */}
+                    {pestanaActiva === 'solicitudes' && (
+                        <div className="table-responsive shadow-sm rounded border">
+                            <table className="table table-hover align-middle mb-0">
+                                <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
+                                    <tr>
+                                        <th className="py-3 px-4">ID</th>
+                                        <th className="py-3">SKU / Artículo</th>
+                                        <th className="py-3 text-center">Cantidad</th>
+                                        <th className="py-3">Observación / Obra</th>
+                                        <th className="py-3 text-center">Estado</th>
+                                        <th className="py-3 text-center px-4">Gestión</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cargando ? (
+                                        <tr>
+                                            <td colSpan="6" className="text-center py-4 text-muted">
+                                                Cargando solicitudes desde el servidor...
                                             </td>
                                         </tr>
-                                    );
-                                })
-                            )}
-                        </tbody>
-                    </table>
+                                    ) : solicitudesFiltradas.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="6" className="text-center py-4 text-muted">
+                                                No se encontraron solicitudes de artículos.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        solicitudesFiltradas.map((item) => (
+                                            <tr key={item.id_solicitud}>
+                                                <td className="px-4 fw-semibold text-muted">#{item.id_solicitud}</td>
+                                                <td className="small">
+                                                    <div className="fw-semibold">{item.sku}</div>
+                                                    {item.articulo_nombre && (
+                                                        <div className="text-muted">{item.articulo_nombre}</div>
+                                                    )}
+                                                </td>
+                                                <td className="text-center fw-bold">{item.cantidad}</td>
+                                                <td className="small text-muted" style={{ maxWidth: '300px' }}>
+                                                    {item.observacion || 'Sin observación'}
+                                                </td>
+                                                <td className="text-center">{obtenerBadgeEstado(item.estado)}</td>
+                                                <td className="text-center px-4">
+                                                    {item.estado === 'pendiente' ? (
+                                                        <div className="d-flex justify-content-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleAbrirRespuesta(item, 'aprobada', 'solicitud')}
+                                                                className="btn btn-sm btn-outline-success"
+                                                                title="Aprobar solicitud"
+                                                            >
+                                                                <i className="bi bi-check-lg"></i>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleAbrirRespuesta(item, 'rechazada', 'solicitud')}
+                                                                className="btn btn-sm btn-outline-danger"
+                                                                title="Rechazar solicitud"
+                                                            >
+                                                                <i className="bi bi-x-lg"></i>
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="small text-muted">Resuelta</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+
+                    {/* TABLA 2: AUTORIZACIONES DE REGISTROS */}
+                    {pestanaActiva === 'autorizaciones' && (
+                        <div className="table-responsive shadow-sm rounded border">
+                            <table className="table table-hover align-middle mb-0">
+                                <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
+                                    <tr>
+                                        <th className="py-3 px-4">ID</th>
+                                        <th className="py-3">Solicitante</th>
+                                        <th className="py-3">Módulo / Reg.</th>
+                                        <th className="py-3 text-center">Acción</th>
+                                        <th className="py-3">Motivo</th>
+                                        <th className="py-3">Fecha Solicitud</th>
+                                        <th className="py-3 text-center">Estado</th>
+                                        <th className="py-3 text-center px-4">Gestión</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cargando ? (
+                                        <tr>
+                                            <td colSpan="8" className="text-center py-4 text-muted">
+                                                Cargando autorizaciones desde el servidor...
+                                            </td>
+                                        </tr>
+                                    ) : autorizacionesFiltradas.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="8" className="text-center py-4 text-muted">
+                                                {errorCarga
+                                                    ? 'No hay datos disponibles por un error de conexión o autenticación.'
+                                                    : 'No se encontraron solicitudes de autorización.'}
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        autorizacionesFiltradas.map((item) => (
+                                            <tr key={item.id_autorizacion}>
+                                                <td className="px-4 fw-semibold text-muted">#AUT-{item.id_autorizacion}</td>
+                                                <td className="small fw-semibold">{item.solicitante_nombre}</td>
+                                                <td className="small">
+                                                    <div className="fw-semibold">{item.modulo}</div>
+                                                    <div className="text-muted">ID #{item.id_registro}</div>
+                                                </td>
+                                                <td className="text-center">{obtenerBadgeAccion(item.accion)}</td>
+                                                <td className="small text-muted" style={{ maxWidth: '240px' }}>
+                                                    <div>{item.motivo}</div>
+                                                    {item.observaciones && (
+                                                        <div className="text-dark mt-1">
+                                                            <strong>Resp.:</strong> {item.observaciones}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="small text-muted">
+                                                    <div>{item.fecha_solicitud}</div>
+                                                    {item.fecha_respuesta && (
+                                                        <div className="text-success">Resp: {item.fecha_respuesta}</div>
+                                                    )}
+                                                </td>
+                                                <td className="text-center">{obtenerBadgeEstado(item.estado)}</td>
+                                                <td className="text-center px-4">
+                                                    {item.estado === 'pendiente' ? (
+                                                        <div className="d-flex justify-content-center gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleAbrirRespuesta(item, 'aprobada', 'autorizacion')}
+                                                                className="btn btn-sm btn-outline-success"
+                                                                title="Aprobar solicitud"
+                                                            >
+                                                                <i className="bi bi-check-lg"></i>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleAbrirRespuesta(item, 'rechazada', 'autorizacion')}
+                                                                className="btn btn-sm btn-outline-danger"
+                                                                title="Rechazar solicitud"
+                                                            >
+                                                                <i className="bi bi-x-lg"></i>
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="small text-muted">
+                                                            {item.autorizador_nombre || 'Resuelta'}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
                 </div>
             </div>
+
+            {/* Modal para confirmar Aprobación o Rechazo */}
+            {solicitudActiva && (
+                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}>
+                    <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                        <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '20px', overflow: 'hidden' }}>
+                            <div
+                                className="modal-header px-4 py-3 text-white"
+                                style={{ backgroundColor: accionModal === 'aprobada' ? '#198754' : '#dc3545' }}
+                            >
+                                <h5 className="modal-title fw-semibold">
+                                    {accionModal === 'aprobada' ? 'Aprobar' : 'Rechazar'}{' '}
+                                    {tipoModal === 'solicitud'
+                                        ? `Solicitud #${solicitudActiva.id_solicitud}`
+                                        : `Autorización #AUT-${solicitudActiva.id_autorizacion}`}
+                                </h5>
+                                <button
+                                    type="button"
+                                    className="btn-close btn-close-white"
+                                    onClick={() => setSolicitudActiva(null)}
+                                    disabled={guardando}
+                                ></button>
+                            </div>
+                            <form onSubmit={handleConfirmarRespuesta}>
+                                <div className="modal-body p-4">
+                                    {errorModal && (
+                                        <div className="alert alert-danger py-2 small mb-3" role="alert">
+                                            {errorModal}
+                                        </div>
+                                    )}
+
+                                    {tipoModal === 'solicitud' ? (
+                                        <>
+                                            <p className="small mb-2">
+                                                <strong>SKU:</strong> {solicitudActiva.sku}
+                                            </p>
+                                            <p className="small mb-2">
+                                                <strong>Cantidad solicitada:</strong> {solicitudActiva.cantidad}
+                                            </p>
+                                            <p className="small mb-3">
+                                                <strong>Observación:</strong> {solicitudActiva.observacion || 'Sin observación'}
+                                            </p>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <p className="small mb-2">
+                                                <strong>Solicitante:</strong> {solicitudActiva.solicitante_nombre}
+                                            </p>
+                                            <p className="small mb-3">
+                                                <strong>Solicitud:</strong>{' '}
+                                                {solicitudActiva.accion === 'eliminacion' || solicitudActiva.accion === 'eliminar'
+                                                    ? 'Eliminación'
+                                                    : 'Modificación'}{' '}
+                                                en <strong>{solicitudActiva.modulo} #{solicitudActiva.id_registro}</strong>
+                                            </p>
+                                        </>
+                                    )}
+
+                                    <div className="mb-2">
+                                        <label className="form-label fw-semibold text-muted small">
+                                            Observaciones ({observacionesRespuesta.length}/500)
+                                        </label>
+                                        <textarea
+                                            maxLength={500}
+                                            required={accionModal === 'rechazada'}
+                                            rows="3"
+                                            value={observacionesRespuesta}
+                                            onChange={(e) => setObservacionesRespuesta(e.target.value)}
+                                            className="form-control bg-light"
+                                            placeholder={
+                                                accionModal === 'rechazada'
+                                                    ? 'Indique el motivo del rechazo (obligatorio)...'
+                                                    : 'Comentario opcional sobre la aprobación...'
+                                            }
+                                        ></textarea>
+                                    </div>
+                                </div>
+                                <div className="modal-footer px-4 py-3 bg-light">
+                                    <button
+                                        type="button"
+                                        className="btn btn-outline-secondary rounded-pill px-4"
+                                        onClick={() => setSolicitudActiva(null)}
+                                        disabled={guardando}
+                                    >
+                                        Cancelar
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={guardando}
+                                        className={`btn rounded-pill px-4 fw-semibold text-white ${
+                                            accionModal === 'aprobada' ? 'btn-success' : 'btn-danger'
+                                        }`}
+                                    >
+                                        {guardando
+                                            ? 'Guardando...'
+                                            : `Confirmar ${accionModal === 'aprobada' ? 'Aprobación' : 'Rechazo'}`}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

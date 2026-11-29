@@ -1,341 +1,508 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
 
 export default function GestionCatalogos() {
     const navigate = useNavigate();
+
+    const [tabActiva, setTabActiva] = useState('categorias');
     const [categorias, setCategorias] = useState([]);
     const [ubicaciones, setUbicaciones] = useState([]);
-    const [nuevaCategoria, setNuevaCategoria] = useState('');
-    const [nuevaBodega, setNuevaBodega] = useState({ bodega: '', detalle: '' });
-    const [aviso, setAviso] = useState(null);
+    const [cargando, setCargando] = useState(true);
+    const [errorCarga, setErrorCarga] = useState('');
+    const [aviso, setAviso] = useState(null); // { tipo: 'success' | 'danger' | 'warning', mensaje: string }
+    const [guardando, setGuardando] = useState(false);
 
-    // Modales de edición
-    const [editCat, setEditCat] = useState(null); // { id_categoria, nombre }
-    const [editBodega, setEditBodega] = useState(null); // { id_ubicacion, bodega, detalle }
-    const [solicitudJustificacion, setSolicitudJustificacion] = useState(null);
+    // Modal Categoría
+    const [modalCat, setModalCat] = useState(false);
+    const [editandoCat, setEditandoCat] = useState(false);
+    const [formCat, setFormCat] = useState({
+        id_categoria: null,
+        nombre: '',
+        activo: true
+    });
 
-    const cargarCatalogos = useCallback(async () => {
+    // Modal Ubicación
+    const [modalUb, setModalUb] = useState(false);
+    const [editandoUb, setEditandoUb] = useState(false);
+    const [formUb, setFormUb] = useState({
+        id_ubicacion: null,
+        bodega: '',
+        detalle: '',
+        activo: true
+    });
+
+    const cargarDatos = useCallback(async () => {
+        setCargando(true);
+        setErrorCarga('');
         try {
-            const [resCat, resUb] = await Promise.all([
+            const [resCat, resUb] = await Promise.allSettled([
                 apiFetch('/categorias/'),
-                apiFetch('/ubicaciones/'),
+                apiFetch('/ubicaciones/')
             ]);
-            setCategorias(Array.isArray(resCat?.categorias) ? resCat.categorias : []);
-            setUbicaciones(Array.isArray(resUb?.ubicaciones) ? resUb.ubicaciones : []);
+
+            if (resCat.status === 'fulfilled') {
+                const rawCat = resCat.value;
+                const listaCat = Array.isArray(rawCat) ? rawCat : (rawCat.categorias || rawCat.results || []);
+                setCategorias(
+                    listaCat.map((c, idx) => ({
+                        id_categoria: c.id_categoria ?? c.id ?? idx + 1,
+                        nombre: c.nombre ?? c.categoria ?? `Categoría #${idx + 1}`,
+                        activo: c.activo !== undefined ? Boolean(c.activo) : true
+                    }))
+                );
+            } else {
+                setCategorias([]);
+                setErrorCarga((prev) => prev || resCat.reason?.message || 'No se pudieron cargar las categorías.');
+            }
+
+            if (resUb.status === 'fulfilled') {
+                const rawUb = resUb.value;
+                const listaUb = Array.isArray(rawUb) ? rawUb : (rawUb.ubicaciones || rawUb.results || []);
+                setUbicaciones(
+                    listaUb.map((u, idx) => ({
+                        id_ubicacion: u.id_ubicacion ?? u.id ?? idx + 1,
+                        bodega: u.bodega ?? u.nombre ?? 'Bodega',
+                        detalle: u.detalle ?? u.descripcion ?? '',
+                        activo: u.activo !== undefined ? Boolean(u.activo) : true
+                    }))
+                );
+            } else {
+                setUbicaciones([]);
+                setErrorCarga((prev) => prev || resUb.reason?.message || 'No se pudieron cargar las ubicaciones.');
+            }
         } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al cargar catálogos.' });
+            setErrorCarga(err?.message || 'Error al comunicarse con el servidor.');
+        } finally {
+            setCargando(false);
         }
     }, []);
 
     useEffect(() => {
-        cargarCatalogos();
-    }, [cargarCatalogos]);
+        cargarDatos();
+    }, [cargarDatos]);
 
-    // --- CATEGORÍAS ---
-    const handleCrearCategoria = async (e) => {
+    // === CRUD CATEGORÍAS ===
+    const abrirNuevaCat = () => {
+        setAviso(null);
+        setEditandoCat(false);
+        setFormCat({ id_categoria: null, nombre: '', activo: true });
+        setModalCat(true);
+    };
+
+    const abrirEditarCat = (cat) => {
+        setAviso(null);
+        setEditandoCat(true);
+        setFormCat({
+            id_categoria: cat.id_categoria,
+            nombre: cat.nombre,
+            activo: cat.activo
+        });
+        setModalCat(true);
+    };
+
+    const guardarCategoria = async (e) => {
         e.preventDefault();
-        if (!nuevaCategoria.trim()) return;
+        setGuardando(true);
         try {
-            await apiFetch('/categorias/', {
-                method: 'POST',
-                body: JSON.stringify({ nombre: nuevaCategoria.trim() }),
+            const payload = {
+                nombre: formCat.nombre.trim(),
+                activo: formCat.activo
+            };
+
+            if (editandoCat) {
+                await apiFetch(`/categorias/${formCat.id_categoria}/`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload)
+                });
+            } else {
+                await apiFetch('/categorias/', {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+            }
+
+            await cargarDatos();
+            setModalCat(false);
+            setAviso({
+                tipo: 'success',
+                mensaje: editandoCat
+                    ? 'Categoría actualizada correctamente.'
+                    : 'Categoría creada correctamente.'
             });
-            setNuevaCategoria('');
-            setAviso({ tipo: 'success', mensaje: 'Categoría creada correctamente.' });
-            await cargarCatalogos();
         } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al crear categoría.' });
+            setModalCat(false);
+            setAviso({
+                tipo: 'danger',
+                mensaje: `No se pudo guardar la categoría: ${err?.message || 'Error en el servidor.'}`
+            });
+        } finally {
+            setGuardando(false);
         }
     };
 
-    const handleConfirmarEdicionCategoria = (e) => {
-        e.preventDefault();
-        const snap = { ...editCat };
-        setEditCat(null);
+    const toggleActivoCat = async (cat) => {
+        const accion = cat.activo ? 'desactivar' : 'reactivar';
+        if (!window.confirm(`¿Seguro que deseas ${accion} la categoría "${cat.nombre}"?`)) return;
 
-        setSolicitudJustificacion({
-            tipo: 'modificacion',
-            entidadLabel: 'Categoría',
-            nombreItem: snap.nombre,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/categorias/${snap.id_categoria}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify({ nombre: snap.nombre, justificacion }),
-                });
-                await cargarCatalogos();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Categoría actualizada correctamente.',
-                });
-            },
-        });
-    };
-
-    const handleEliminarCategoria = (cat) => {
-        const idCat = cat.id_categoria || cat.id;
-        setSolicitudJustificacion({
-            tipo: 'eliminacion',
-            entidadLabel: 'Categoría',
-            nombreItem: cat.nombre,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/categorias/${idCat}/`, {
-                    method: 'DELETE',
-                    body: JSON.stringify({ justificacion }),
-                });
-                await cargarCatalogos();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Categoría eliminada correctamente.',
-                });
-            },
-        });
-    };
-
-    // --- BODEGAS / UBICACIONES ---
-    const handleCrearBodega = async (e) => {
-        e.preventDefault();
-        if (!nuevaBodega.bodega.trim()) return;
+        setAviso(null);
         try {
-            await apiFetch('/ubicaciones/', {
-                method: 'POST',
-                body: JSON.stringify(nuevaBodega),
+            await apiFetch(`/categorias/${cat.id_categoria}/`, {
+                method: 'PATCH',
+                body: JSON.stringify({ activo: !cat.activo })
             });
-            setNuevaBodega({ bodega: '', detalle: '' });
-            setAviso({ tipo: 'success', mensaje: 'Bodega / Ubicación creada correctamente.' });
-            await cargarCatalogos();
+            await cargarDatos();
+            setAviso({
+                tipo: 'success',
+                mensaje: `Categoría "${cat.nombre}" ${cat.activo ? 'desactivada' : 'reactivada'} correctamente.`
+            });
         } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al crear ubicación.' });
+            setAviso({
+                tipo: 'danger',
+                mensaje: `No se pudo ${accion} la categoría: ${err?.message || 'Error en el servidor.'}`
+            });
         }
     };
 
-    const handleConfirmarEdicionBodega = (e) => {
-        e.preventDefault();
-        const snap = { ...editBodega };
-        setEditBodega(null);
-
-        setSolicitudJustificacion({
-            tipo: 'modificacion',
-            entidadLabel: 'Bodega / Ubicación',
-            nombreItem: `${snap.bodega} ${snap.detalle ? `- ${snap.detalle}` : ''}`,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/ubicaciones/${snap.id_ubicacion}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify({
-                        bodega: snap.bodega,
-                        detalle: snap.detalle,
-                        justificacion,
-                    }),
-                });
-                await cargarCatalogos();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Bodega actualizada correctamente.',
-                });
-            },
-        });
+    // === CRUD UBICACIONES ===
+    const abrirNuevaUb = () => {
+        setAviso(null);
+        setEditandoUb(false);
+        setFormUb({ id_ubicacion: null, bodega: '', detalle: '', activo: true });
+        setModalUb(true);
     };
 
-    const handleEliminarBodega = (ub) => {
-        const idUb = ub.id_ubicacion || ub.id;
-        setSolicitudJustificacion({
-            tipo: 'eliminacion',
-            entidadLabel: 'Bodega / Ubicación',
-            nombreItem: `${ub.bodega} ${ub.detalle ? `- ${ub.detalle}` : ''}`,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/ubicaciones/${idUb}/`, {
-                    method: 'DELETE',
-                    body: JSON.stringify({ justificacion }),
-                });
-                await cargarCatalogos();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Bodega eliminada correctamente.',
-                });
-            },
+    const abrirEditarUb = (ub) => {
+        setAviso(null);
+        setEditandoUb(true);
+        setFormUb({
+            id_ubicacion: ub.id_ubicacion,
+            bodega: ub.bodega,
+            detalle: ub.detalle,
+            activo: ub.activo
         });
+        setModalUb(true);
+    };
+
+    const guardarUbicacion = async (e) => {
+        e.preventDefault();
+        setGuardando(true);
+        try {
+            const payload = {
+                bodega: formUb.bodega.trim(),
+                detalle: formUb.detalle.trim(),
+                activo: formUb.activo
+            };
+
+            if (editandoUb) {
+                await apiFetch(`/ubicaciones/${formUb.id_ubicacion}/`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload)
+                });
+            } else {
+                await apiFetch('/ubicaciones/', {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+            }
+
+            await cargarDatos();
+            setModalUb(false);
+            setAviso({
+                tipo: 'success',
+                mensaje: editandoUb
+                    ? 'Ubicación actualizada correctamente.'
+                    : 'Ubicación creada correctamente.'
+            });
+        } catch (err) {
+            setModalUb(false);
+            setAviso({
+                tipo: 'danger',
+                mensaje: `No se pudo guardar la ubicación: ${err?.message || 'Error en el servidor.'}`
+            });
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const toggleActivoUb = async (ub) => {
+        const accion = ub.activo ? 'desactivar' : 'reactivar';
+        if (!window.confirm(`¿Seguro que deseas ${accion} la ubicación "${ub.bodega}"?`)) return;
+
+        setAviso(null);
+        try {
+            await apiFetch(`/ubicaciones/${ub.id_ubicacion}/`, {
+                method: 'PATCH',
+                body: JSON.stringify({ activo: !ub.activo })
+            });
+            await cargarDatos();
+            setAviso({
+                tipo: 'success',
+                mensaje: `Ubicación "${ub.bodega}" ${ub.activo ? 'desactivada' : 'reactivada'} correctamente.`
+            });
+        } catch (err) {
+            setAviso({
+                tipo: 'danger',
+                mensaje: `No se pudo ${accion} la ubicación: ${err?.message || 'Error en el servidor.'}`
+            });
+        }
     };
 
     return (
-        <div className="container py-4">
-            <div className="d-flex justify-content-between align-items-center mb-4">
-                <div>
-                    <h2 className="fw-bold text-dark mb-1">Categorías y Bodegas</h2>
-                    <p className="text-muted small mb-0">
-                        Modificar o eliminar categorías o bodegas requiere justificación y autorización del Administrador.
-                    </p>
-                </div>
-                <button className="btn btn-outline-secondary rounded-pill px-4" onClick={() => navigate(-1)}>
-                    Volver
-                </button>
-            </div>
-
-            {aviso && (
-                <div className={`alert alert-${aviso.tipo} alert-dismissible fade show`} role="alert">
-                    {aviso.mensaje}
-                    <button type="button" className="btn-close" onClick={() => setAviso(null)}></button>
-                </div>
-            )}
-
-            <div className="row g-4">
-                {/* COLUMNA CATEGORÍAS */}
-                <div className="col-lg-6">
-                    <div className="card border-0 shadow-sm h-100" style={{ borderRadius: '18px' }}>
-                        <div className="card-header bg-white border-0 pt-4 px-4">
-                            <h5 className="fw-bold mb-3">Categorías de Artículos</h5>
-                            <form onSubmit={handleCrearCategoria} className="d-flex gap-2">
-                                <input
-                                    type="text"
-                                    className="form-control bg-light"
-                                    placeholder="Nueva categoría..."
-                                    value={nuevaCategoria}
-                                    onChange={(e) => setNuevaCategoria(e.target.value)}
-                                />
-                                <button
-                                    type="submit"
-                                    className="btn text-white px-4 fw-semibold"
-                                    style={{ backgroundColor: '#2b3d52' }}
-                                >
-                                    Agregar
-                                </button>
-                            </form>
+        <div className="container-xl mt-5 mb-5">
+            <div className="shadow-lg" style={{ borderRadius: '25px', overflow: 'hidden' }}>
+                {/* Header */}
+                <div className="d-flex flex-column flex-md-row justify-content-between align-items-center p-4 px-5" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
+                    <div className="d-flex align-items-center mb-3 mb-md-0">
+                        <img src="/img/logo-fyag.png" alt="Logo FYAG" style={{ height: '60px', objectFit: 'contain' }} />
+                        <div className="ms-4">
+                            <h3 className="mb-0 fw-semibold">Categorías y Bodegas</h3>
+                            <span className="small opacity-75">Administración de catálogos de inventario y ubicaciones</span>
                         </div>
-                        <div className="card-body px-4">
-                            <ul className="list-group list-group-flush">
-                                {categorias.map((cat) => (
-                                    <li
-                                        key={cat.id_categoria || cat.id}
-                                        className="list-group-item d-flex justify-content-between align-items-center px-0"
-                                    >
-                                        <span className="fw-medium">{cat.nombre}</span>
-                                        <div>
-                                            <button
-                                                className="btn btn-sm btn-outline-primary rounded-pill me-2 px-3"
-                                                onClick={() =>
-                                                    setEditCat({
-                                                        id_categoria: cat.id_categoria || cat.id,
-                                                        nombre: cat.nombre,
-                                                    })
-                                                }
-                                            >
-                                                Editar
-                                            </button>
-                                            <button
-                                                className="btn btn-sm btn-outline-danger rounded-pill px-3"
-                                                onClick={() => handleEliminarCategoria(cat)}
-                                            >
-                                                Eliminar
-                                            </button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        </div>
+                    </div>
+                    <div className="d-flex gap-2">
+                        <button
+                            type="button"
+                            onClick={tabActiva === 'categorias' ? abrirNuevaCat : abrirNuevaUb}
+                            className="btn btn-light rounded-pill px-4 fw-semibold d-flex align-items-center gap-2"
+                            style={{ color: '#2b3d52' }}
+                        >
+                            <i className="bi bi-plus-circle"></i>
+                            {tabActiva === 'categorias' ? 'Nueva Categoría' : 'Nueva Bodega'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => navigate(-1)}
+                            className="btn btn-outline-light rounded-pill px-4 fw-semibold"
+                        >
+                            Volver al menú
+                        </button>
                     </div>
                 </div>
 
-                {/* COLUMNA BODEGAS / UBICACIONES */}
-                <div className="col-lg-6">
-                    <div className="card border-0 shadow-sm h-100" style={{ borderRadius: '18px' }}>
-                        <div className="card-header bg-white border-0 pt-4 px-4">
-                            <h5 className="fw-bold mb-3">Bodegas y Ubicaciones</h5>
-                            <form onSubmit={handleCrearBodega} className="row g-2">
-                                <div className="col-5">
-                                    <input
-                                        type="text"
-                                        className="form-control bg-light"
-                                        placeholder="Nombre Bodega..."
-                                        value={nuevaBodega.bodega}
-                                        onChange={(e) => setNuevaBodega({ ...nuevaBodega, bodega: e.target.value })}
-                                    />
-                                </div>
-                                <div className="col-4">
-                                    <input
-                                        type="text"
-                                        className="form-control bg-light"
-                                        placeholder="Pasillo / Estante..."
-                                        value={nuevaBodega.detalle}
-                                        onChange={(e) => setNuevaBodega({ ...nuevaBodega, detalle: e.target.value })}
-                                    />
-                                </div>
-                                <div className="col-3 d-grid">
-                                    <button
-                                        type="submit"
-                                        className="btn text-white fw-semibold"
-                                        style={{ backgroundColor: '#2b3d52' }}
-                                    >
-                                        Agregar
-                                    </button>
-                                </div>
-                            </form>
+                {/* Contenido */}
+                <div className="bg-white p-4 p-md-5 border-top-0">
+                    {errorCarga && (
+                        <div className="alert alert-danger d-flex justify-content-between align-items-center mb-4" role="alert">
+                            <span>{errorCarga}</span>
+                            <button type="button" onClick={cargarDatos} className="btn btn-sm btn-outline-danger ms-3">
+                                Reintentar
+                            </button>
                         </div>
-                        <div className="card-body px-4">
-                            <ul className="list-group list-group-flush">
-                                {ubicaciones.map((ub) => (
-                                    <li
-                                        key={ub.id_ubicacion || ub.id}
-                                        className="list-group-item d-flex justify-content-between align-items-center px-0"
-                                    >
-                                        <div>
-                                            <div className="fw-medium">{ub.bodega}</div>
-                                            {ub.detalle && <small className="text-muted">{ub.detalle}</small>}
-                                        </div>
-                                        <div>
-                                            <button
-                                                className="btn btn-sm btn-outline-primary rounded-pill me-2 px-3"
-                                                onClick={() =>
-                                                    setEditBodega({
-                                                        id_ubicacion: ub.id_ubicacion || ub.id,
-                                                        bodega: ub.bodega || '',
-                                                        detalle: ub.detalle || '',
-                                                    })
-                                                }
-                                            >
-                                                Editar
-                                            </button>
-                                            <button
-                                                className="btn btn-sm btn-outline-danger rounded-pill px-3"
-                                                onClick={() => handleEliminarBodega(ub)}
-                                            >
-                                                Eliminar
-                                            </button>
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
+                    )}
+
+                    {aviso && (
+                        <div
+                            className={`alert alert-${aviso.tipo} alert-dismissible fade show rounded-3 shadow-sm mb-4 d-flex justify-content-between align-items-center`}
+                            role="alert"
+                        >
+                            <div>
+                                <i
+                                    className={`bi me-2 ${
+                                        aviso.tipo === 'success'
+                                            ? 'bi-check-circle-fill'
+                                            : aviso.tipo === 'warning'
+                                            ? 'bi-exclamation-triangle-fill'
+                                            : 'bi-x-circle-fill'
+                                    }`}
+                                ></i>
+                                <span>{aviso.mensaje}</span>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn-close"
+                                aria-label="Cerrar"
+                                onClick={() => setAviso(null)}
+                            ></button>
                         </div>
-                    </div>
+                    )}
+
+                    {/* Pestañas */}
+                    <ul className="nav nav-pills mb-4 gap-2">
+                        <li className="nav-item">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTabActiva('categorias');
+                                    if (aviso) setAviso(null);
+                                }}
+                                className={`nav-link rounded-pill px-4 fw-semibold ${tabActiva === 'categorias' ? 'active' : 'text-secondary bg-light'}`}
+                                style={tabActiva === 'categorias' ? { backgroundColor: '#2b3d52' } : {}}
+                            >
+                                <i className="bi bi-tags me-2"></i>Categorías ({categorias.length})
+                            </button>
+                        </li>
+                        <li className="nav-item">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTabActiva('ubicaciones');
+                                    if (aviso) setAviso(null);
+                                }}
+                                className={`nav-link rounded-pill px-4 fw-semibold ${tabActiva === 'ubicaciones' ? 'active' : 'text-secondary bg-light'}`}
+                                style={tabActiva === 'ubicaciones' ? { backgroundColor: '#2b3d52' } : {}}
+                            >
+                                <i className="bi bi-geo-alt me-2"></i>Bodegas / Ubicaciones ({ubicaciones.length})
+                            </button>
+                        </li>
+                    </ul>
+
+                    {/* Tabla Categorías */}
+                    {tabActiva === 'categorias' && (
+                        <div className="table-responsive shadow-sm rounded border">
+                            <table className="table table-hover align-middle mb-0">
+                                <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
+                                    <tr>
+                                        <th className="py-3 px-4">ID</th>
+                                        <th className="py-3">Nombre Categoría</th>
+                                        <th className="py-3 text-center">Estado</th>
+                                        <th className="py-3 text-center px-4">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cargando ? (
+                                        <tr>
+                                            <td colSpan="4" className="text-center py-4 text-muted">Cargando categorías...</td>
+                                        </tr>
+                                    ) : categorias.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="4" className="text-center py-4 text-muted">No hay categorías registradas.</td>
+                                        </tr>
+                                    ) : (
+                                        categorias.map((cat) => (
+                                            <tr key={cat.id_categoria}>
+                                                <td className="px-4 fw-semibold text-muted">#{cat.id_categoria}</td>
+                                                <td className="fw-semibold">{cat.nombre}</td>
+                                                <td className="text-center">
+                                                    {cat.activo ? (
+                                                        <span className="badge bg-success bg-opacity-10 text-success border border-success">Activa</span>
+                                                    ) : (
+                                                        <span className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary">Inactiva</span>
+                                                    )}
+                                                </td>
+                                                <td className="text-center px-4">
+                                                    <div className="d-flex justify-content-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => abrirEditarCat(cat)}
+                                                            className="btn btn-sm btn-outline-primary"
+                                                            title="Editar categoría"
+                                                        >
+                                                            <i className="bi bi-pencil-square"></i>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleActivoCat(cat)}
+                                                            className={`btn btn-sm ${cat.activo ? 'btn-outline-danger' : 'btn-outline-success'}`}
+                                                            title={cat.activo ? 'Desactivar categoría' : 'Reactivar categoría'}
+                                                        >
+                                                            <i className={`bi ${cat.activo ? 'bi-trash' : 'bi-arrow-counterclockwise'}`}></i>
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+
+                    {/* Tabla Ubicaciones */}
+                    {tabActiva === 'ubicaciones' && (
+                        <div className="table-responsive shadow-sm rounded border">
+                            <table className="table table-hover align-middle mb-0">
+                                <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
+                                    <tr>
+                                        <th className="py-3 px-4">ID</th>
+                                        <th className="py-3">Bodega</th>
+                                        <th className="py-3">Detalle / Sector</th>
+                                        <th className="py-3 text-center">Estado</th>
+                                        <th className="py-3 text-center px-4">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cargando ? (
+                                        <tr>
+                                            <td colSpan="5" className="text-center py-4 text-muted">Cargando ubicaciones...</td>
+                                        </tr>
+                                    ) : ubicaciones.length === 0 ? (
+                                        <tr>
+                                            <td colSpan="5" className="text-center py-4 text-muted">No hay bodegas registradas.</td>
+                                        </tr>
+                                    ) : (
+                                        ubicaciones.map((ub) => (
+                                            <tr key={ub.id_ubicacion}>
+                                                <td className="px-4 fw-semibold text-muted">#{ub.id_ubicacion}</td>
+                                                <td className="fw-semibold">{ub.bodega}</td>
+                                                <td className="text-muted">{ub.detalle || 'Sin detalle'}</td>
+                                                <td className="text-center">
+                                                    {ub.activo ? (
+                                                        <span className="badge bg-success bg-opacity-10 text-success border border-success">Activa</span>
+                                                    ) : (
+                                                        <span className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary">Inactiva</span>
+                                                    )}
+                                                </td>
+                                                <td className="text-center px-4">
+                                                    <div className="d-flex justify-content-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => abrirEditarUb(ub)}
+                                                            className="btn btn-sm btn-outline-primary"
+                                                            title="Editar ubicación"
+                                                        >
+                                                            <i className="bi bi-pencil-square"></i>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleActivoUb(ub)}
+                                                            className={`btn btn-sm ${ub.activo ? 'btn-outline-danger' : 'btn-outline-success'}`}
+                                                            title={ub.activo ? 'Desactivar ubicación' : 'Reactivar ubicación'}
+                                                        >
+                                                            <i className={`bi ${ub.activo ? 'bi-trash' : 'bi-arrow-counterclockwise'}`}></i>
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
                 </div>
             </div>
 
-            {/* MODAL EDITAR CATEGORÍA */}
-            {editCat && (
-                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
+            {/* Modal Categoría */}
+            {modalCat && (
+                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}>
                     <div className="modal-dialog modal-dialog-centered">
                         <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '20px', overflow: 'hidden' }}>
-                            <div className="modal-header text-white px-4 py-3" style={{ backgroundColor: '#2b3d52' }}>
-                                <h5 className="modal-title fw-semibold">Editar Categoría</h5>
-                                <button type="button" className="btn-close btn-close-white" onClick={() => setEditCat(null)}></button>
+                            <div className="modal-header px-4 py-3" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
+                                <h5 className="modal-title fw-semibold">
+                                    {editandoCat ? `Editar Categoría #${formCat.id_categoria}` : 'Nueva Categoría'}
+                                </h5>
+                                <button type="button" className="btn-close btn-close-white" onClick={() => setModalCat(false)}></button>
                             </div>
-                            <form onSubmit={handleConfirmarEdicionCategoria}>
+                            <form onSubmit={guardarCategoria}>
                                 <div className="modal-body p-4">
-                                    <label className="form-label small fw-semibold">Nombre de Categoría *</label>
+                                    <label className="form-label fw-semibold text-muted small">Nombre de la Categoría</label>
                                     <input
                                         type="text"
+                                        maxLength={200}
                                         required
-                                        maxLength={100}
+                                        value={formCat.nombre}
+                                        onChange={(e) => setFormCat((prev) => ({ ...prev, nombre: e.target.value }))}
                                         className="form-control bg-light"
-                                        value={editCat.nombre}
-                                        onChange={(e) => setEditCat({ ...editCat, nombre: e.target.value })}
+                                        placeholder="Ej: Climatización, Herramientas, Repuestos"
                                     />
                                 </div>
-                                <div className="modal-footer bg-light px-4 py-3">
-                                    <button type="button" className="btn btn-outline-secondary rounded-pill px-4" onClick={() => setEditCat(null)}>
+                                <div className="modal-footer px-4 py-3 bg-light">
+                                    <button type="button" disabled={guardando} className="btn btn-outline-secondary rounded-pill px-4" onClick={() => setModalCat(false)}>
                                         Cancelar
                                     </button>
-                                    <button type="submit" className="btn text-white rounded-pill px-4 fw-semibold" style={{ backgroundColor: '#2b3d52' }}>
-                                        Continuar a Justificación
+                                    <button type="submit" disabled={guardando} className="btn text-white rounded-pill px-4 fw-semibold" style={{ backgroundColor: '#2b3d52' }}>
+                                        {guardando ? 'Guardando...' : (editandoCat ? 'Guardar Cambios' : 'Crear Categoría')}
                                     </button>
                                 </div>
                             </form>
@@ -344,45 +511,49 @@ export default function GestionCatalogos() {
                 </div>
             )}
 
-            {/* MODAL EDITAR BODEGA */}
-            {editBodega && (
-                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
+            {/* Modal Ubicación */}
+            {modalUb && (
+                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}>
                     <div className="modal-dialog modal-dialog-centered">
                         <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '20px', overflow: 'hidden' }}>
-                            <div className="modal-header text-white px-4 py-3" style={{ backgroundColor: '#2b3d52' }}>
-                                <h5 className="modal-title fw-semibold">Editar Bodega / Ubicación</h5>
-                                <button type="button" className="btn-close btn-close-white" onClick={() => setEditBodega(null)}></button>
+                            <div className="modal-header px-4 py-3" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
+                                <h5 className="modal-title fw-semibold">
+                                    {editandoUb ? `Editar Bodega #${formUb.id_ubicacion}` : 'Nueva Bodega / Ubicación'}
+                                </h5>
+                                <button type="button" className="btn-close btn-close-white" onClick={() => setModalUb(false)}></button>
                             </div>
-                            <form onSubmit={handleConfirmarEdicionBodega}>
-                                <div className="modal-body p-4">
-                                    <div className="mb-3">
-                                        <label className="form-label small fw-semibold">Bodega *</label>
+                            <form onSubmit={guardarUbicacion}>
+                                <div className="modal-body p-4 d-flex flex-column gap-3">
+                                    <div>
+                                        <label className="form-label fw-semibold text-muted small">Nombre de Bodega</label>
                                         <input
                                             type="text"
-                                            required
                                             maxLength={100}
+                                            required
+                                            value={formUb.bodega}
+                                            onChange={(e) => setFormUb((prev) => ({ ...prev, bodega: e.target.value }))}
                                             className="form-control bg-light"
-                                            value={editBodega.bodega}
-                                            onChange={(e) => setEditBodega({ ...editBodega, bodega: e.target.value })}
+                                            placeholder="Ej: Bodega Central"
                                         />
                                     </div>
                                     <div>
-                                        <label className="form-label small fw-semibold">Detalle / Ubicación interna</label>
+                                        <label className="form-label fw-semibold text-muted small">Detalle / Sector (Opcional)</label>
                                         <input
                                             type="text"
-                                            maxLength={150}
+                                            maxLength={100}
+                                            value={formUb.detalle}
+                                            onChange={(e) => setFormUb((prev) => ({ ...prev, detalle: e.target.value }))}
                                             className="form-control bg-light"
-                                            value={editBodega.detalle}
-                                            onChange={(e) => setEditBodega({ ...editBodega, detalle: e.target.value })}
+                                            placeholder="Ej: Pasillo A - Estante 2"
                                         />
                                     </div>
                                 </div>
-                                <div className="modal-footer bg-light px-4 py-3">
-                                    <button type="button" className="btn btn-outline-secondary rounded-pill px-4" onClick={() => setEditBodega(null)}>
+                                <div className="modal-footer px-4 py-3 bg-light">
+                                    <button type="button" disabled={guardando} className="btn btn-outline-secondary rounded-pill px-4" onClick={() => setModalUb(false)}>
                                         Cancelar
                                     </button>
-                                    <button type="submit" className="btn text-white rounded-pill px-4 fw-semibold" style={{ backgroundColor: '#2b3d52' }}>
-                                        Continuar a Justificación
+                                    <button type="submit" disabled={guardando} className="btn text-white rounded-pill px-4 fw-semibold" style={{ backgroundColor: '#2b3d52' }}>
+                                        {guardando ? 'Guardando...' : (editandoUb ? 'Guardar Cambios' : 'Crear Ubicación')}
                                     </button>
                                 </div>
                             </form>
@@ -390,12 +561,6 @@ export default function GestionCatalogos() {
                     </div>
                 </div>
             )}
-
-            {/* MODAL DE JUSTIFICACIÓN OBLIGATORIA */}
-            <ModalJustificacion
-                solicitud={solicitudJustificacion}
-                onCerrar={() => setSolicitudJustificacion(null)}
-            />
         </div>
     );
 }

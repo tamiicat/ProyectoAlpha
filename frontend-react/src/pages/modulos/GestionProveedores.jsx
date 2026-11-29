@@ -1,313 +1,453 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
 
 export default function GestionProveedores() {
     const navigate = useNavigate();
-    const [proveedores, setProveedores] = useState([]);
-    const [busqueda, setBusqueda] = useState('');
-    const [cargando, setCargando] = useState(true);
-    const [aviso, setAviso] = useState(null);
 
-    // Modales Crear / Editar y Justificación
-    const [modalForm, setModalForm] = useState({ abierto: false, modo: 'crear', id: null });
-    const [formData, setFormData] = useState({
+    const [proveedores, setProveedores] = useState([]);
+    const [cargando, setCargando] = useState(true);
+    const [errorCarga, setErrorCarga] = useState('');
+    const [aviso, setAviso] = useState(null);
+    const [avisoModal, setAvisoModal] = useState(null);
+    const [busqueda, setBusqueda] = useState('');
+    const [mostrarModal, setMostrarModal] = useState(false);
+    const [modoEdicion, setModoEdicion] = useState(false);
+    const [guardando, setGuardando] = useState(false);
+
+    const estadoInicial = {
+        id_proveedor: null,
         razon_social: '',
         rut: '',
         correo_electronico: '',
         telefono: '',
         direccion: '',
-    });
-    const [solicitudJustificacion, setSolicitudJustificacion] = useState(null);
+        activo: true
+    };
 
-    const cargarProveedores = useCallback(async () => {
+    const [formData, setFormData] = useState(estadoInicial);
+
+    const cargarProveedores = async () => {
         setCargando(true);
+        setErrorCarga('');
         try {
-            const res = await apiFetch('/proveedores/');
-            const lista = Array.isArray(res?.proveedores) ? res.proveedores : [];
-            setProveedores(lista.filter((p) => p.activo !== false));
+            const data = await apiFetch('/proveedores/');
+            const lista = Array.isArray(data) ? data : (data.proveedores || []);
+            setProveedores(
+                lista.map((prov, idx) => ({
+                    id_proveedor: prov.id_proveedor ?? prov.id ?? idx + 1,
+                    razon_social: prov.razon_social ?? prov.nombre ?? '',
+                    rut: prov.rut ?? '',
+                    correo_electronico: prov.correo_electronico ?? prov.email ?? '',
+                    telefono: prov.telefono ?? '',
+                    direccion: prov.direccion ?? '',
+                    activo: prov.activo !== undefined ? Boolean(prov.activo) : true
+                }))
+            );
         } catch (err) {
-            setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al cargar proveedores.' });
+            setProveedores([]);
+            setErrorCarga(err?.message || 'No se pudieron cargar los proveedores desde el servidor.');
         } finally {
             setCargando(false);
         }
-    }, []);
+    };
 
     useEffect(() => {
         cargarProveedores();
-    }, [cargarProveedores]);
+    }, []);
 
-    const abrirCrear = () => {
-        setFormData({ razon_social: '', rut: '', correo_electronico: '', telefono: '', direccion: '' });
-        setModalForm({ abierto: true, modo: 'crear', id: null });
-    };
-
-    const abrirEditar = (prov) => {
-        setFormData({
-            razon_social: prov.razon_social || '',
-            rut: prov.rut || '',
-            correo_electronico: prov.correo_electronico || prov.correo || '',
-            telefono: prov.telefono || '',
-            direccion: prov.direccion || '',
-        });
-        setModalForm({ abierto: true, modo: 'editar', id: prov.id_proveedor || prov.id });
-    };
-
-    // CREAR (directo) vs EDITAR (envuelto en ModalJustificacion)
-    const handleGuardarFormulario = async (e) => {
-        e.preventDefault();
-        if (modalForm.modo === 'crear') {
-            try {
-                await apiFetch('/proveedores/', {
-                    method: 'POST',
-                    body: JSON.stringify(formData),
-                });
-                setModalForm({ abierto: false, modo: 'crear', id: null });
-                setAviso({ tipo: 'success', mensaje: 'Proveedor registrado correctamente.' });
-                await cargarProveedores();
-            } catch (err) {
-                setAviso({ tipo: 'danger', mensaje: err?.message || 'Error al crear proveedor.' });
-            }
-            return;
-        }
-
-        // MODO EDITAR: cerramos form y pedimos justificación obligatoria
-        const idTarget = modalForm.id;
-        const datosSnap = { ...formData };
-        setModalForm({ abierto: false, modo: 'crear', id: null });
-
-        setSolicitudJustificacion({
-            tipo: 'modificacion',
-            entidadLabel: 'Proveedor',
-            nombreItem: `${datosSnap.razon_social} (${datosSnap.rut})`,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/proveedores/${idTarget}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify({ ...datosSnap, justificacion }),
-                });
-                await cargarProveedores();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Proveedor actualizado correctamente.',
-                });
-            },
-        });
-    };
-
-    // ELIMINAR (envuelto en ModalJustificacion)
-    const handleSolicitarEliminar = (prov) => {
-        const idTarget = prov.id_proveedor || prov.id;
-        setSolicitudJustificacion({
-            tipo: 'eliminacion',
-            entidadLabel: 'Proveedor',
-            nombreItem: `${prov.razon_social} (${prov.rut})`,
-            onConfirmar: async (justificacion) => {
-                const res = await apiFetch(`/proveedores/${idTarget}/`, {
-                    method: 'DELETE',
-                    body: JSON.stringify({ justificacion }),
-                });
-                await cargarProveedores();
-                setAviso({
-                    tipo: res?.requiere_autorizacion ? 'warning' : 'success',
-                    mensaje: res?.mensaje || 'Proveedor eliminado correctamente.',
-                });
-            },
-        });
-    };
-
-    const filtrados = proveedores.filter((p) => {
-        const q = busqueda.toLowerCase();
+    const proveedoresFiltrados = proveedores.filter((prov) => {
+        const termino = busqueda.toLowerCase();
         return (
-            !q ||
-            (p.razon_social || '').toLowerCase().includes(q) ||
-            (p.rut || '').toLowerCase().includes(q) ||
-            (p.correo_electronico || '').toLowerCase().includes(q)
+            prov.razon_social.toLowerCase().includes(termino) ||
+            prov.rut.toLowerCase().includes(termino) ||
+            prov.correo_electronico.toLowerCase().includes(termino) ||
+            prov.direccion.toLowerCase().includes(termino)
         );
     });
 
+    const handleAbrirNuevo = () => {
+        setAviso(null);
+        setAvisoModal(null);
+        setModoEdicion(false);
+        setFormData(estadoInicial);
+        setMostrarModal(true);
+    };
+
+    const handleAbrirEditar = (proveedor) => {
+        setAviso(null);
+        setAvisoModal(null);
+        setModoEdicion(true);
+        setFormData({ ...proveedor });
+        setMostrarModal(true);
+    };
+
+    const handleChange = (e) => {
+        const { name, value, type, checked } = e.target;
+        setFormData((prev) => ({
+            ...prev,
+            [name]: type === 'checkbox' ? checked : value
+        }));
+        if (avisoModal) setAvisoModal(null);
+    };
+
+    const handleGuardar = async (e) => {
+        e.preventDefault();
+        setAvisoModal(null);
+
+        const payload = {
+            razon_social: formData.razon_social.trim(),
+            rut: formData.rut.trim(),
+            correo_electronico: formData.correo_electronico.trim(),
+            telefono: formData.telefono.trim(),
+            direccion: formData.direccion.trim(),
+            activo: formData.activo
+        };
+
+        setGuardando(true);
+        try {
+            if (modoEdicion) {
+                await apiFetch(`/proveedores/${formData.id_proveedor}/`, {
+                    method: 'PUT',
+                    body: JSON.stringify(payload)
+                });
+            } else {
+                await apiFetch('/proveedores/', {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+            }
+            await cargarProveedores();
+            setMostrarModal(false);
+            setAviso({
+                tipo: 'success',
+                mensaje: modoEdicion ? 'Proveedor actualizado correctamente.' : 'Proveedor registrado correctamente.'
+            });
+        } catch (err) {
+            setAvisoModal({
+                tipo: 'danger',
+                mensaje: `No se pudo guardar el proveedor: ${err?.message || 'Error en el servidor.'}`
+            });
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const handleDesactivar = async (proveedor) => {
+        const confirmar = window.confirm(
+            `¿Seguro que deseas desactivar al proveedor "${proveedor.razon_social}" (RUT: ${proveedor.rut})?`
+        );
+        if (!confirmar) return;
+
+        setAviso(null);
+        try {
+            await apiFetch(`/proveedores/${proveedor.id_proveedor}/`, {
+                method: 'PATCH',
+                body: JSON.stringify({ activo: false })
+            });
+            await cargarProveedores();
+            setAviso({
+                tipo: 'success',
+                mensaje: `Proveedor "${proveedor.razon_social}" desactivado correctamente.`
+            });
+        } catch (err) {
+            setAviso({
+                tipo: 'danger',
+                mensaje: `No se pudo desactivar el proveedor: ${err?.message || 'Error en el servidor.'}`
+            });
+        }
+    };
+
     return (
-        <div className="container py-4">
-            <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
-                <div>
-                    <h2 className="fw-bold text-dark mb-1">Gestión de Proveedores</h2>
-                    <p className="text-muted small mb-0">
-                        Toda modificación o eliminación requiere justificación obligatoria y aprobación del Administrador.
-                    </p>
+        <div className="container-xl mt-5 mb-5">
+            <div className="shadow-lg" style={{ borderRadius: '25px', overflow: 'hidden' }}>
+                <div className="d-flex flex-column flex-md-row justify-content-between align-items-center p-4 px-5" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
+                    <div className="d-flex align-items-center mb-3 mb-md-0">
+                        <img src="/img/logo-fyag.png" alt="Logo FYAG" style={{ height: '60px', objectFit: 'contain' }} />
+                        <div className="ms-4">
+                            <h3 className="mb-0 fw-semibold">Gestión de Proveedores</h3>
+                            <span className="small opacity-75">Directorio y administración de proveedores registrados</span>
+                        </div>
+                    </div>
+                    <div className="d-flex gap-2">
+                        <button
+                            type="button"
+                            onClick={handleAbrirNuevo}
+                            className="btn btn-light rounded-pill px-4 fw-semibold d-flex align-items-center gap-2"
+                            style={{ color: '#2b3d52' }}
+                        >
+                            <i className="bi bi-plus-circle"></i> Nuevo Proveedor
+                        </button>
+                        <button type="button" onClick={() => navigate(-1)} className="btn btn-outline-light rounded-pill px-4 fw-semibold">
+                            Volver al menú
+                        </button>
+                    </div>
                 </div>
-                <div className="d-flex gap-2">
-                    <button className="btn btn-outline-secondary rounded-pill px-3" onClick={() => navigate(-1)}>
-                        Volver
-                    </button>
-                    <button
-                        className="btn text-white rounded-pill px-4 fw-semibold"
-                        style={{ backgroundColor: '#2b3d52' }}
-                        onClick={abrirCrear}
-                    >
-                        + Nuevo Proveedor
-                    </button>
-                </div>
-            </div>
 
-            {aviso && (
-                <div className={`alert alert-${aviso.tipo} alert-dismissible fade show`} role="alert">
-                    {aviso.mensaje}
-                    <button type="button" className="btn-close" onClick={() => setAviso(null)}></button>
-                </div>
-            )}
+                <div className="bg-white p-4 p-md-5 border-top-0">
+                    {errorCarga && (
+                        <div className="alert alert-danger d-flex justify-content-between align-items-center mb-4" role="alert">
+                            <span>{errorCarga}</span>
+                            <button type="button" onClick={cargarProveedores} className="btn btn-sm btn-outline-danger ms-3">
+                                Reintentar
+                            </button>
+                        </div>
+                    )}
 
-            <div className="card border-0 shadow-sm mb-3" style={{ borderRadius: '16px' }}>
-                <div className="card-body">
-                    <input
-                        type="text"
-                        className="form-control bg-light"
-                        placeholder="Buscar proveedor por razón social, RUT o correo..."
-                        value={busqueda}
-                        onChange={(e) => setBusqueda(e.target.value)}
-                    />
-                </div>
-            </div>
+                    {aviso && (
+                        <div
+                            className={`alert alert-${aviso.tipo} alert-dismissible fade show rounded-3 shadow-sm mb-4 d-flex justify-content-between align-items-center`}
+                            role="alert"
+                        >
+                            <div>
+                                <i
+                                    className={`bi me-2 ${
+                                        aviso.tipo === 'success'
+                                            ? 'bi-check-circle-fill'
+                                            : aviso.tipo === 'warning'
+                                            ? 'bi-exclamation-triangle-fill'
+                                            : 'bi-x-circle-fill'
+                                    }`}
+                                ></i>
+                                <span>{aviso.mensaje}</span>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn-close"
+                                aria-label="Cerrar"
+                                onClick={() => setAviso(null)}
+                            ></button>
+                        </div>
+                    )}
 
-            <div className="card border-0 shadow-sm" style={{ borderRadius: '16px', overflow: 'hidden' }}>
-                <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
-                        <thead className="table-light">
-                            <tr>
-                                <th>ID</th>
-                                <th>Razón Social</th>
-                                <th>RUT</th>
-                                <th>Correo</th>
-                                <th>Teléfono</th>
-                                <th>Dirección</th>
-                                <th className="text-end">Acciones</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {cargando ? (
+                    {/* Buscador */}
+                    <div className="row mb-4">
+                        <div className="col-12 col-md-6">
+                            <input
+                                type="text"
+                                value={busqueda}
+                                onChange={(e) => {
+                                    setBusqueda(e.target.value);
+                                    if (aviso) setAviso(null);
+                                }}
+                                className="form-control bg-light border-light shadow-sm"
+                                placeholder="Buscar por razón social, RUT, correo o dirección..."
+                            />
+                        </div>
+                    </div>
+
+                    <div className="table-responsive shadow-sm rounded border">
+                        <table className="table table-hover align-middle mb-0">
+                            <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
                                 <tr>
-                                    <td colSpan="7" className="text-center py-4 text-muted">Cargando proveedores...</td>
+                                    <th className="py-3 px-4">ID</th>
+                                    <th className="py-3">Razón Social</th>
+                                    <th className="py-3">RUT</th>
+                                    <th className="py-3">Correo Electrónico</th>
+                                    <th className="py-3">Teléfono</th>
+                                    <th className="py-3">Dirección</th>
+                                    <th className="py-3 text-center">Estado</th>
+                                    <th className="py-3 text-center px-4">Acciones</th>
                                 </tr>
-                            ) : filtrados.length === 0 ? (
-                                <tr>
-                                    <td colSpan="7" className="text-center py-4 text-muted">No hay proveedores registrados.</td>
-                                </tr>
-                            ) : (
-                                filtrados.map((prov) => (
-                                    <tr key={prov.id_proveedor || prov.id}>
-                                        <td>#{prov.id_proveedor || prov.id}</td>
-                                        <td className="fw-semibold">{prov.razon_social}</td>
-                                        <td>{prov.rut}</td>
-                                        <td>{prov.correo_electronico || '-'}</td>
-                                        <td>{prov.telefono || '-'}</td>
-                                        <td>{prov.direccion || '-'}</td>
-                                        <td className="text-end">
-                                            <button
-                                                className="btn btn-sm btn-outline-primary rounded-pill me-2 px-3"
-                                                onClick={() => abrirEditar(prov)}
-                                            >
-                                                Editar
-                                            </button>
-                                            <button
-                                                className="btn btn-sm btn-outline-danger rounded-pill px-3"
-                                                onClick={() => handleSolicitarEliminar(prov)}
-                                            >
-                                                Eliminar
-                                            </button>
+                            </thead>
+                            <tbody>
+                                {cargando ? (
+                                    <tr>
+                                        <td colSpan="8" className="text-center py-4 text-muted">
+                                            Cargando proveedores desde el servidor...
                                         </td>
                                     </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
+                                ) : proveedoresFiltrados.length === 0 ? (
+                                    <tr>
+                                        <td colSpan="8" className="text-center py-4 text-muted">
+                                            {errorCarga
+                                                ? 'No hay datos disponibles por un error de conexión o autenticación.'
+                                                : 'No se encontraron proveedores registrados.'}
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    proveedoresFiltrados.map((prov) => (
+                                        <tr key={prov.id_proveedor} className={!prov.activo ? 'opacity-50' : ''}>
+                                            <td className="px-4 fw-semibold text-muted">{prov.id_proveedor}</td>
+                                            <td className="fw-semibold">{prov.razon_social}</td>
+                                            <td className="small text-muted">{prov.rut}</td>
+                                            <td className="small">{prov.correo_electronico}</td>
+                                            <td className="small">{prov.telefono}</td>
+                                            <td className="small text-muted">{prov.direccion}</td>
+                                            <td className="text-center">
+                                                {prov.activo ? (
+                                                    <span className="badge bg-success bg-opacity-10 text-success border border-success">
+                                                        Activo
+                                                    </span>
+                                                ) : (
+                                                    <span className="badge bg-secondary bg-opacity-10 text-secondary border border-secondary">
+                                                        Inactivo
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="text-center px-4">
+                                                <div className="d-flex justify-content-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleAbrirEditar(prov)}
+                                                        className="btn btn-sm btn-outline-primary"
+                                                        title="Editar proveedor"
+                                                    >
+                                                        <i className="bi bi-pencil-square"></i>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDesactivar(prov)}
+                                                        disabled={!prov.activo}
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        title="Desactivar proveedor"
+                                                    >
+                                                        <i className="bi bi-trash"></i>
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
 
-            {/* MODAL CREAR / EDITAR PROVEEDOR */}
-            {modalForm.abierto && (
-                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 1050 }}>
-                    <div className="modal-dialog modal-dialog-centered">
+            {/* Modal para Crear / Editar Proveedor */}
+            {mostrarModal && (
+                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0, 0, 0, 0.5)' }}>
+                    <div className="modal-dialog modal-lg modal-dialog-centered">
                         <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '20px', overflow: 'hidden' }}>
-                            <div className="modal-header text-white px-4 py-3" style={{ backgroundColor: '#2b3d52' }}>
+                            <div className="modal-header px-4 py-3" style={{ backgroundColor: '#2b3d52', color: 'white' }}>
                                 <h5 className="modal-title fw-semibold">
-                                    {modalForm.modo === 'crear' ? 'Nuevo Proveedor' : 'Editar Proveedor'}
+                                    {modoEdicion ? `Editar Proveedor #${formData.id_proveedor}` : 'Registrar Nuevo Proveedor'}
                                 </h5>
                                 <button
                                     type="button"
                                     className="btn-close btn-close-white"
-                                    onClick={() => setModalForm({ abierto: false, modo: 'crear', id: null })}
+                                    onClick={() => setMostrarModal(false)}
                                 ></button>
                             </div>
-                            <form onSubmit={handleGuardarFormulario}>
+                            <form onSubmit={handleGuardar}>
                                 <div className="modal-body p-4">
-                                    <div className="mb-3">
-                                        <label className="form-label small fw-semibold">Razón Social *</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            maxLength={150}
-                                            className="form-control bg-light"
-                                            value={formData.razon_social}
-                                            onChange={(e) => setFormData({ ...formData, razon_social: e.target.value })}
-                                        />
-                                    </div>
-                                    <div className="mb-3">
-                                        <label className="form-label small fw-semibold">RUT *</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            maxLength={12}
-                                            className="form-control bg-light"
-                                            value={formData.rut}
-                                            onChange={(e) => setFormData({ ...formData, rut: e.target.value })}
-                                        />
-                                    </div>
-                                    <div className="mb-3">
-                                        <label className="form-label small fw-semibold">Correo Electrónico</label>
-                                        <input
-                                            type="email"
-                                            maxLength={100}
-                                            className="form-control bg-light"
-                                            value={formData.correo_electronico}
-                                            onChange={(e) => setFormData({ ...formData, correo_electronico: e.target.value })}
-                                        />
-                                    </div>
-                                    <div className="row g-2">
-                                        <div className="col-md-5">
-                                            <label className="form-label small fw-semibold">Teléfono</label>
+                                    {avisoModal && (
+                                        <div
+                                            className={`alert alert-${avisoModal.tipo} alert-dismissible fade show rounded-3 mb-3 d-flex justify-content-between align-items-center`}
+                                            role="alert"
+                                        >
+                                            <span className="small">{avisoModal.mensaje}</span>
+                                            <button
+                                                type="button"
+                                                className="btn-close"
+                                                aria-label="Cerrar"
+                                                onClick={() => setAvisoModal(null)}
+                                            ></button>
+                                        </div>
+                                    )}
+
+                                    <div className="row g-3">
+                                        <div className="col-12 col-md-7">
+                                            <label className="form-label fw-semibold text-muted small">Razón Social</label>
                                             <input
                                                 type="text"
+                                                name="razon_social"
+                                                maxLength={150}
+                                                required
+                                                value={formData.razon_social}
+                                                onChange={handleChange}
+                                                className="form-control bg-light"
+                                                placeholder="Ej: Empresa Ñuble SpA"
+                                            />
+                                        </div>
+                                        <div className="col-12 col-md-5">
+                                            <label className="form-label fw-semibold text-muted small">RUT</label>
+                                            <input
+                                                type="text"
+                                                name="rut"
+                                                maxLength={12}
+                                                required
+                                                value={formData.rut}
+                                                onChange={handleChange}
+                                                className="form-control bg-light"
+                                                placeholder="Ej: 76.123.456-K"
+                                            />
+                                        </div>
+                                        <div className="col-12 col-md-7">
+                                            <label className="form-label fw-semibold text-muted small">Correo Electrónico</label>
+                                            <input
+                                                type="email"
+                                                name="correo_electronico"
+                                                maxLength={100}
+                                                required
+                                                value={formData.correo_electronico}
+                                                onChange={handleChange}
+                                                className="form-control bg-light"
+                                                placeholder="contacto@proveedor.cl"
+                                            />
+                                        </div>
+                                        <div className="col-12 col-md-5">
+                                            <label className="form-label fw-semibold text-muted small">Teléfono</label>
+                                            <input
+                                                type="tel"
+                                                name="telefono"
                                                 maxLength={9}
-                                                className="form-control bg-light"
+                                                required
                                                 value={formData.telefono}
-                                                onChange={(e) => setFormData({ ...formData, telefono: e.target.value })}
+                                                onChange={handleChange}
+                                                className="form-control bg-light"
+                                                placeholder="Ej: 912345678"
                                             />
                                         </div>
-                                        <div className="col-md-7">
-                                            <label className="form-label small fw-semibold">Dirección</label>
+                                        <div className="col-12">
+                                            <label className="form-label fw-semibold text-muted small">Dirección</label>
                                             <input
                                                 type="text"
+                                                name="direccion"
                                                 maxLength={200}
-                                                className="form-control bg-light"
+                                                required
                                                 value={formData.direccion}
-                                                onChange={(e) => setFormData({ ...formData, direccion: e.target.value })}
+                                                onChange={handleChange}
+                                                className="form-control bg-light"
+                                                placeholder="Ej: Av. O'Higgins #450, Chillán"
                                             />
                                         </div>
+                                        {modoEdicion && (
+                                            <div className="col-12">
+                                                <div className="form-check form-switch mt-2">
+                                                    <input
+                                                        className="form-check-input"
+                                                        type="checkbox"
+                                                        id="switchActivoProveedor"
+                                                        name="activo"
+                                                        checked={formData.activo}
+                                                        onChange={handleChange}
+                                                    />
+                                                    <label className="form-check-label small fw-semibold text-muted" htmlFor="switchActivoProveedor">
+                                                        Proveedor activo en el sistema
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
-                                <div className="modal-footer bg-light px-4 py-3">
+                                <div className="modal-footer px-4 py-3 bg-light">
                                     <button
                                         type="button"
+                                        disabled={guardando}
                                         className="btn btn-outline-secondary rounded-pill px-4"
-                                        onClick={() => setModalForm({ abierto: false, modo: 'crear', id: null })}
+                                        onClick={() => setMostrarModal(false)}
                                     >
                                         Cancelar
                                     </button>
                                     <button
                                         type="submit"
+                                        disabled={guardando}
                                         className="btn text-white rounded-pill px-4 fw-semibold"
                                         style={{ backgroundColor: '#2b3d52' }}
                                     >
-                                        {modalForm.modo === 'crear' ? 'Guardar Proveedor' : 'Continuar a Justificación'}
+                                        {guardando ? 'Guardando...' : (modoEdicion ? 'Guardar Cambios' : 'Registrar Proveedor')}
                                     </button>
                                 </div>
                             </form>
@@ -315,12 +455,6 @@ export default function GestionProveedores() {
                     </div>
                 </div>
             )}
-
-            {/* MODAL DE JUSTIFICACIÓN OBLIGATORIA */}
-            <ModalJustificacion
-                solicitud={solicitudJustificacion}
-                onCerrar={() => setSolicitudJustificacion(null)}
-            />
         </div>
     );
 }
