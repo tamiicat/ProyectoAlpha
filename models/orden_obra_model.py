@@ -713,7 +713,24 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'solicitud_articulo';
+                """
+            )
+            cols_sol = {str(r[0]) for r in cursor.fetchall()}
+
+            if "estado" in cols_sol:
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado), ''), 'PENDIENTE')"
+            elif "estado_solicitud" in cols_sol:
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado_solicitud), ''), 'PENDIENTE')"
+            else:
+                expr_estado = "'PENDIENTE'"
+
+            cursor.execute(
+                f"""
                 SELECT s.id_solicitud, s.id_usuario, s.id_obra, s.fecha, s.comentarios,
+                       {expr_estado} AS estado,
                        ds.id_detalle, ds.id_articulo, ds.cantidad, a.nombre
                 FROM solicitud_articulo s
                 LEFT JOIN detalle_solicitud ds ON ds.id_solicitud = s.id_solicitud
@@ -724,15 +741,18 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
             rows = cursor.fetchall()
             return [
                 {
+                    "id": r[0],
                     "id_solicitud": r[0],
                     "id_usuario": r[1],
                     "id_obra": r[2],
                     "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3]),
                     "comentarios": r[4] or "",
-                    "id_detalle": r[5],
-                    "id_articulo": r[6],
-                    "cantidad": r[7],
-                    "articulo": r[8],
+                    "observacion": r[4] or "",
+                    "estado": str(r[5] or "PENDIENTE").upper(),
+                    "id_detalle": r[6],
+                    "id_articulo": r[7],
+                    "cantidad": r[8],
+                    "articulo": r[9],
                 }
                 for r in rows
             ]
