@@ -23,35 +23,37 @@ export default function Inventario() {
     // Estado para el modal de edición
     const [articuloEditando, setArticuloEditando] = useState(null);
 
-    useEffect(() => {
+    const cargarInventario = async () => {
         setCargando(true);
         setErrorCarga('');
 
-        apiFetch('/inventario/items/')
-            .then((data) => {
-                const lista = Array.isArray(data) ? data : (data.items || []);
-                const normalizados = lista.map((item, idx) => ({
-                    id_articulo: item.id_articulo ?? item.id ?? idx + 1,
-                    categoria_nombre: item.categoria_nombre ?? 'General',
-                    ubicacion_nombre: item.ubicacion_nombre ?? item.ubicacion ?? 'Bodega Central',
-                    codigo_de_barras: item.codigo_de_barras ?? item.sku ?? 'S/N',
-                    nombre: item.nombre ?? 'Sin nombre',
-                    stock_actual: Number(item.stock_actual ?? item.stock ?? 0),
-                    stock_critico: Number(item.stock_critico ?? 5),
-                    unidad_de_medida: item.unidad_de_medida ?? 'Unidad',
-                    precio: Number(item.precio ?? 0),
-                    estado: Number(item.stock_actual ?? item.stock ?? 0) > 0 ? 'en bodega' : 'sin stock',
-                    activo: true
-                }));
-                setArticulos(normalizados);
-            })
-            .catch((err) => {
-                setErrorCarga(err.message || 'No se pudo cargar el inventario desde el servidor.');
-                setArticulos([]);
-            })
-            .finally(() => {
-                setCargando(false);
-            });
+        try {
+            const data = await apiFetch('/inventario/items/');
+            const lista = Array.isArray(data) ? data : (data.items || []);
+            const normalizados = lista.map((item, idx) => ({
+                id_articulo: item.id_articulo ?? item.id ?? idx + 1,
+                categoria_nombre: item.categoria_nombre ?? 'General',
+                ubicacion_nombre: item.ubicacion_nombre ?? item.ubicacion ?? 'Bodega Central',
+                codigo_de_barras: item.codigo_de_barras ?? item.sku ?? 'S/N',
+                nombre: item.nombre ?? 'Sin nombre',
+                stock_actual: Number(item.stock_actual ?? item.stock ?? 0),
+                stock_critico: Number(item.stock_critico ?? 5),
+                unidad_de_medida: item.unidad_de_medida ?? 'Unidad',
+                precio: Number(item.precio ?? 0),
+                estado: Number(item.stock_actual ?? item.stock ?? 0) > 0 ? 'en bodega' : 'sin stock',
+                activo: true
+            }));
+            setArticulos(normalizados);
+        } catch (err) {
+            setErrorCarga(err.message || 'No se pudo cargar el inventario desde el servidor.');
+            setArticulos([]);
+        } finally {
+            setCargando(false);
+        }
+    };
+
+    useEffect(() => {
+        cargarInventario();
     }, []);
 
     useEffect(() => {
@@ -187,19 +189,50 @@ export default function Inventario() {
         }));
     };
 
-    const handleGuardarEdicion = (e) => {
+    const handleGuardarEdicion = async (e) => {
         e.preventDefault();
-        setAvisoAccion('La edición de artículos aún no está conectada a un endpoint en el backend; no se guardó en la base de datos.');
-        setArticuloEditando(null);
+        if (!articuloEditando) return;
+
+        setAvisoAccion('');
+        const id = articuloEditando.id_articulo;
+        const payload = {
+            nombre: articuloEditando.nombre.trim(),
+            codigo_de_barras: articuloEditando.codigo_de_barras.trim(),
+            stock_actual: Number(articuloEditando.stock_actual),
+            stock_critico: Number(articuloEditando.stock_critico),
+            unidad_de_medida: articuloEditando.unidad_de_medida.trim(),
+            precio: Number(articuloEditando.precio)
+        };
+
+        try {
+            await apiFetch(`/inventario/items/${id}/`, {
+                method: 'PATCH',
+                body: JSON.stringify(payload)
+            });
+            setArticuloEditando(null);
+            setAvisoAccion(`Artículo #${id} actualizado correctamente.`);
+            await cargarInventario();
+        } catch (err) {
+            setAvisoAccion(`Error al actualizar artículo #${id}: ${err.message}`);
+        }
     };
 
-    const handleEliminar = (articulo) => {
+    const handleEliminar = async (articulo) => {
         const confirmar = window.confirm(
             `¿Seguro que deseas eliminar "${articulo.nombre}" (ID: ${articulo.id_articulo})?`
         );
         if (!confirmar) return;
 
-        setAvisoAccion('La eliminación de artículos aún no está conectada a un endpoint en el backend; no se aplicó en la base de datos.');
+        setAvisoAccion('');
+        try {
+            await apiFetch(`/inventario/items/${articulo.id_articulo}/`, {
+                method: 'DELETE'
+            });
+            setAvisoAccion(`Artículo #${articulo.id_articulo} eliminado correctamente.`);
+            await cargarInventario();
+        } catch (err) {
+            setAvisoAccion(`Error al eliminar artículo #${articulo.id_articulo}: ${err.message}`);
+        }
     };
 
     return (
@@ -233,7 +266,7 @@ export default function Inventario() {
                     )}
 
                     {avisoAccion && (
-                        <div className="alert alert-warning rounded-3 mb-4">
+                        <div className="alert alert-info rounded-3 mb-4">
                             {avisoAccion}
                         </div>
                     )}
