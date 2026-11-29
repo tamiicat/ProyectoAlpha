@@ -475,17 +475,21 @@ export default function GestionClientes() {
             )}
 
             <ModalJustificacionObraStyle
-                abierto={modalJustificacion.abierto}
+                abierto={modalAut.abierto}
                 tipoEntidad="Cliente"
-                accion={modalJustificacion.accion} // "MODIFICACION" o "ELIMINACION"
-                identificador={
-                    modalJustificacion.item
-                    ? `${modalJustificacion.item.rut || `#${modalJustificacion.item.id_cliente}`} — ${modalJustificacion.item.razon_social}`
-                    : ""
+                accion={modalAut.accion}
+                identificador={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onCancelar={() =>
+                    setModalAut({
+                        abierto: false,
+                        accion: "MODIFICACION",
+                        idRegistro: null,
+                        etiqueta: "",
+                        payload: null,
+                    })
                 }
-                cargando={enviandoSolicitud}
-                onCancelar={() => setModalJustificacion({ abierto: false, accion: "MODIFICACION", item: null })}
-                onConfirmar={(textoJustificacion) => ejecutarAccionConJustificacion(textoJustificacion)}
+                onConfirmar={confirmarSolicitud}
             />
         </div>
     );

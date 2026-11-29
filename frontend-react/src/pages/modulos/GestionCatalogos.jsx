@@ -562,19 +562,22 @@ export default function GestionCatalogos() {
             )}
 
             <ModalJustificacionObraStyle
-                abierto={modalJustificacion.abierto}
-                tipoEntidad={modalJustificacion.subtipo === "UBICACION" ? "Bodega / Ubicación" : "Categoría"}
-                accion={modalJustificacion.accion} // "MODIFICACION" o "ELIMINACION"
-                identificador={
-                    modalJustificacion.item
-                    ? `#${modalJustificacion.item.id} — ${modalJustificacion.item.nombre}`
-                    : ""
-                }
-                cargando={enviandoSolicitud}
+                abierto={modalAut.abierto}
+                tipoEntidad={modalAut.modulo === "ubicaciones" ? "Bodega / Ubicación" : "Categoría"}
+                accion={modalAut.accion}
+                identificador={modalAut.etiqueta}
+                cargando={enviandoAut}
                 onCancelar={() =>
-                    setModalJustificacion({ abierto: false, subtipo: "CATEGORIA", accion: "MODIFICACION", item: null })
+                    setModalAut({
+                        abierto: false,
+                        modulo: "categorias",
+                        accion: "MODIFICACION",
+                        idRegistro: null,
+                        etiqueta: "",
+                        payload: null,
+                    })
                 }
-                onConfirmar={(textoJustificacion) => ejecutarAccionConJustificacion(textoJustificacion)}
+                onConfirmar={confirmarSolicitud}
             />
         </div>
     );

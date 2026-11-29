@@ -1,30 +1,48 @@
 import React, { useState, useEffect } from "react";
 
-export function ModalJustificacionObraStyle({
-    abierto,
-    tipoEntidad = "Registro", // Ej: "Artículo", "Categoría", "Bodega / Ubicación", "Proveedor", "Cliente"
-    accion = "MODIFICACION",  // "MODIFICACION" | "ELIMINACION"
-    identificador = "",       // Ej: "#7 - Coquilla Aislación Elastomérica..."
-    cargando = false,
-    onConfirmar,
-    onCancelar,
-    }) {
+export function ModalJustificacionObraStyle(props) {
+    // Compatibilidad automática con props nuevas y props del antiguo ModalJustificacion.jsx
+    const estaAbierto = Boolean(
+        props.abierto ?? props.isOpen ?? props.open ?? props.show ?? props.visible
+    );
+
+    const tipoEntidad = props.tipoEntidad || props.modulo || "Registro";
+    const accionRaw = String(props.accion || props.action || props.tipo || "MODIFICACION").toUpperCase();
+    const esEliminacion = accionRaw.includes("ELIM") || accionRaw === "DELETE";
+
+    const identificador =
+        props.identificador ||
+        props.entidadNombre ||
+        props.itemName ||
+        props.detalle ||
+        props.subtitulo ||
+        "";
+
+    const tituloPersonalizado = props.titulo || props.title;
+    const tituloModal =
+        tituloPersonalizado ||
+        (esEliminacion
+        ? `Justificar Eliminación de ${tipoEntidad}`
+        : `Justificar Edición de ${tipoEntidad}`);
+
+    const cargando = Boolean(props.cargando ?? props.loading ?? props.enviando ?? props.isSubmitting);
+
+    const alConfirmar =
+        props.onConfirmar || props.onConfirm || props.onSubmit || props.onEnviar || (() => {});
+    const alCancelar =
+        props.onCancelar || props.onClose || props.onCancel || props.onCerrar || (() => {});
+
     const [justificacion, setJustificacion] = useState("");
     const [error, setError] = useState("");
 
     useEffect(() => {
-        if (abierto) {
+        if (estaAbierto) {
         setJustificacion("");
         setError("");
         }
-    }, [abierto]);
+    }, [estaAbierto]);
 
-    if (!abierto) return null;
-
-    const esEliminacion = accion === "ELIMINACION";
-    const tituloModal = esEliminacion
-        ? `Justificar Eliminación de ${tipoEntidad}`
-        : `Justificar Edición de ${tipoEntidad}`;
+    if (!estaAbierto) return null;
 
     const placeholderTexto = esEliminacion
         ? `Indique por qué necesita eliminar este ${tipoEntidad.toLowerCase()}...`
@@ -38,7 +56,7 @@ export function ModalJustificacionObraStyle({
         return;
         }
         setError("");
-        onConfirmar(limpio);
+        alConfirmar(limpio);
     };
 
     return (
@@ -99,7 +117,7 @@ export function ModalJustificacionObraStyle({
             <button
                 type="button"
                 disabled={cargando}
-                onClick={onCancelar}
+                onClick={alCancelar}
                 style={{
                 background: "transparent",
                 border: "none",
@@ -117,9 +135,11 @@ export function ModalJustificacionObraStyle({
 
             {/* CUERPO BLANCO IDÉNTICO A GESTIÓN DE OBRAS */}
             <form onSubmit={manejarSubmit} style={{ padding: "22px", backgroundColor: "#ffffff" }}>
-            <p style={{ margin: "0 0 8px 0", fontSize: "14px", color: "#1e293b" }}>
+            {identificador && (
+                <p style={{ margin: "0 0 8px 0", fontSize: "14px", color: "#1e293b" }}>
                 <strong>{tipoEntidad}:</strong> {identificador}
-            </p>
+                </p>
+            )}
 
             <p style={{ margin: "0 0 18px 0", fontSize: "13.5px", color: "#64748b", lineHeight: 1.45 }}>
                 Esta acción <strong>no se aplicará de inmediato</strong>. Se enviará al panel de
@@ -170,12 +190,11 @@ export function ModalJustificacionObraStyle({
                 )}
             </div>
 
-            {/* PIE DE BOTONES IDÉNTICO A GESTIÓN DE OBRAS */}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
                 <button
                 type="button"
                 disabled={cargando}
-                onClick={onCancelar}
+                onClick={alCancelar}
                 style={{
                     padding: "10px 20px",
                     borderRadius: "9999px",
@@ -213,3 +232,5 @@ export function ModalJustificacionObraStyle({
         </div>
     );
 }
+
+export default ModalJustificacionObraStyle;
