@@ -146,7 +146,7 @@ const CONFIG_ROLES = {
     colorAcento: '#f59e0b',
     verValorizacion: true,
     accionesRapidas: [
-      { label: 'Autorizaciones', ruta: '/autorizaciones', icono: 'bi-shield-check', desc: 'Pendientes de aprobar' },
+      { label: 'Ver Inventario', ruta: '/inventario', icono: 'bi-box-seam', desc: 'Stock y alertas' },
       { label: 'Ver Mermas', ruta: '/ver-mermas', icono: 'bi-clipboard-x', desc: 'Revisar pérdidas' },
       { label: 'Gestión de Obras', ruta: '/gestion-obras', icono: 'bi-building-gear', desc: 'Control de avances' },
       { label: 'Cardex', ruta: '/cardex', icono: 'bi-journal-text', desc: 'Historial de stock' },
@@ -155,7 +155,6 @@ const CONFIG_ROLES = {
       {
         grupo: 'Supervisión y Control',
         items: [
-          { label: 'Autorizaciones', ruta: '/autorizaciones', icono: 'bi-shield-check' },
           { label: 'Ver Inventario', ruta: '/inventario', icono: 'bi-box-seam' },
           { label: 'Cardex', ruta: '/cardex', icono: 'bi-journal-text' },
           { label: 'Ver Mermas', ruta: '/ver-mermas', icono: 'bi-clipboard-x' },
@@ -172,6 +171,7 @@ export default function Dashboard({ rol = 'admin' }) {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [bodegasCatalogo, setBodegasCatalogo] = useState([]);
+  const [autorizacionesPendientes, setAutorizacionesPendientes] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [menuAbierto, setMenuAbierto] = useState(false);
@@ -204,9 +204,10 @@ export default function Dashboard({ rol = 'admin' }) {
     setLoading(true);
     setError('');
     try {
-      const [dataItems, dataUbicaciones] = await Promise.all([
+      const [dataItems, dataUbicaciones, dataAutorizaciones] = await Promise.all([
         apiFetch('/inventario/items/'),
         apiFetch('/ubicaciones/').catch(() => []),
+        rol === 'admin' ? apiFetch('/autorizaciones/').catch(() => []) : Promise.resolve([]),
       ]);
 
       const lista = Array.isArray(dataItems)
@@ -218,6 +219,18 @@ export default function Dashboard({ rol = 'admin' }) {
         ? dataUbicaciones
         : dataUbicaciones?.ubicaciones || dataUbicaciones?.results || [];
       setBodegasCatalogo(listaUb);
+
+      if (rol === 'admin') {
+        const listaAut = Array.isArray(dataAutorizaciones)
+          ? dataAutorizaciones
+          : dataAutorizaciones?.autorizaciones || dataAutorizaciones?.results || [];
+        const pendientes = listaAut.filter(
+          (a) => String(a?.estado ?? 'pendiente').toLowerCase() === 'pendiente'
+        ).length;
+        setAutorizacionesPendientes(pendientes);
+      } else {
+        setAutorizacionesPendientes(0);
+      }
     } catch (err) {
       setError(err.message || 'No se pudo conectar con el servidor');
     } finally {
@@ -423,6 +436,11 @@ export default function Dashboard({ rol = 'admin' }) {
                   >
                     <i className={`bi ${item.icono}`}></i>
                     <span>{item.label}</span>
+                    {rol === 'admin' && item.ruta === '/autorizaciones' && autorizacionesPendientes > 0 && (
+                      <span className="badge rounded-pill bg-danger ms-auto">
+                        {autorizacionesPendientes}
+                      </span>
+                    )}
                   </Link>
                 ))}
               </div>
@@ -519,6 +537,39 @@ export default function Dashboard({ rol = 'admin' }) {
             </div>
           )}
 
+          {/* Alerta de autorizaciones pendientes solo para Administrador */}
+          {rol === 'admin' && autorizacionesPendientes > 0 && (
+            <div
+              className="alert alert-warning border-0 shadow-sm rounded-4 d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4"
+              role="alert"
+            >
+              <div className="d-flex align-items-center gap-3">
+                <div
+                  className="rounded-circle bg-warning text-dark d-flex align-items-center justify-content-center flex-shrink-0 fw-bold"
+                  style={{ width: '40px', height: '40px' }}
+                >
+                  {autorizacionesPendientes}
+                </div>
+                <div>
+                  <div className="fw-bold text-dark">
+                    {autorizacionesPendientes === 1
+                      ? 'Tienes 1 nueva autorización pendiente'
+                      : `Tienes ${autorizacionesPendientes} nuevas autorizaciones pendientes`}
+                  </div>
+                  <small className="text-muted">
+                    Hay solicitudes de edición o eliminación esperando tu aprobación.
+                  </small>
+                </div>
+              </div>
+              <Link
+                to="/autorizaciones"
+                className="btn btn-dark btn-sm rounded-pill px-4 fw-semibold"
+              >
+                Revisar ahora
+              </Link>
+            </div>
+          )}
+
           {/* Acciones Rápidas personalizadas por Rol */}
           <div className="mb-4" data-tour="acciones-rapidas">
             <div className="d-flex justify-content-between align-items-center mb-2">
@@ -547,9 +598,14 @@ export default function Dashboard({ rol = 'admin' }) {
                       >
                         <i className={`bi ${acc.icono} fs-5`}></i>
                       </div>
-                      <div className="overflow-hidden">
-                        <div className="fw-bold text-truncate" style={{ color: tema.colorPrimario }}>
-                          {acc.label}
+                      <div className="overflow-hidden flex-grow-1">
+                        <div className="fw-bold text-truncate d-flex align-items-center gap-2" style={{ color: tema.colorPrimario }}>
+                          <span className="text-truncate">{acc.label}</span>
+                          {rol === 'admin' && acc.ruta === '/autorizaciones' && autorizacionesPendientes > 0 && (
+                            <span className="badge rounded-pill bg-danger">
+                              {autorizacionesPendientes}
+                            </span>
+                          )}
                         </div>
                         <small className="text-muted text-truncate d-block">{acc.desc}</small>
                       </div>
