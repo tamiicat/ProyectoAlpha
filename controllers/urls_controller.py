@@ -20,6 +20,7 @@ from views.api_views import (
     api_listar_inventario,
     api_mermas,
     api_obra_detalle,
+    api_ubicacion_detalle,
     api_obra_observaciones,
     api_obras,
     api_recepciones,
@@ -83,4 +84,7 @@ urlpatterns = [
     path("api/v1/cardex/", api_cardex, name="api_cardex"),
     path("api/v1/solicitudes/", api_solicitudes, name="api_solicitudes"),
     path("api/v1/solicitudes/<int:id_solicitud>/", api_solicitud_detalle, name="api_solicitud_detalle"),
+    #Rutas de Justificación y autorización
+    path("api/v1/ubicaciones/<int:id_ubicacion>/", api_ubicacion_detalle, name="api_ubicacion_detalle"),
+    path("api/v1/inventario/ubicaciones/<int:id_ubicacion>/", api_ubicacion_detalle, name="inventario_ubicacion_detalle"),
 ]

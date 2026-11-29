@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
+import { ModalJustificacionObraStyle } from "../../components/ModalJustificacionObraStyle";
 
 export default function GestionClientes() {
     const navigate = useNavigate();
@@ -14,6 +15,8 @@ export default function GestionClientes() {
     const [mostrarModal, setMostrarModal] = useState(false);
     const [modoEdicion, setModoEdicion] = useState(false);
     const [guardando, setGuardando] = useState(false);
+    const [modalAut, setModalAut] = useState({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
+    const [enviandoAut, setEnviandoAut] = useState(false);
 
     const estadoInicial = {
         id_cliente: null,
@@ -104,24 +107,29 @@ export default function GestionClientes() {
             activo: formData.activo
         };
 
+        if (modoEdicion) {
+            setMostrarModal(false);
+            setModalAut({
+                abierto: true,
+                accion: 'MODIFICACION',
+                idRegistro: formData.id_cliente,
+                etiqueta: `#${formData.id_cliente} - ${payload.nombre}`,
+                payload
+            });
+            return;
+        }
+
         setGuardando(true);
         try {
-            if (modoEdicion) {
-                await apiFetch(`/clientes/${formData.id_cliente}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify(payload)
-                });
-            } else {
-                await apiFetch('/clientes/', {
-                    method: 'POST',
-                    body: JSON.stringify(payload)
-                });
-            }
+            await apiFetch('/clientes/', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
             await cargarClientes();
             setMostrarModal(false);
             setAviso({
                 tipo: 'success',
-                mensaje: modoEdicion ? 'Cliente actualizado correctamente.' : 'Cliente registrado correctamente.'
+                mensaje: 'Cliente registrado correctamente.'
             });
         } catch (err) {
             setAvisoModal({
@@ -133,28 +141,38 @@ export default function GestionClientes() {
         }
     };
 
-    const handleDesactivar = async (cliente) => {
-        const confirmar = window.confirm(
-            `¿Seguro que deseas desactivar al cliente "${cliente.nombre}" (RUT: ${cliente.rut})?`
-        );
-        if (!confirmar) return;
-
+    const handleDesactivar = (cliente) => {
         setAviso(null);
+        setModalAut({
+            abierto: true,
+            accion: 'ELIMINACION',
+            idRegistro: cliente.id_cliente,
+            etiqueta: `#${cliente.id_cliente} - ${cliente.nombre}`,
+            payload: { activo: false }
+        });
+    };
+
+    const confirmarSolicitud = async (justificacion) => {
+        setEnviandoAut(true);
+        const esEliminar = modalAut.accion === 'ELIMINACION';
         try {
-            await apiFetch(`/clientes/${cliente.id_cliente}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: false })
+            const resp = await apiFetch(`/clientes/${modalAut.idRegistro}/`, {
+                method: esEliminar ? 'DELETE' : 'PUT',
+                body: JSON.stringify(esEliminar ? { justificacion } : { ...modalAut.payload, justificacion })
             });
             await cargarClientes();
             setAviso({
-                tipo: 'success',
-                mensaje: `Cliente "${cliente.nombre}" desactivado correctamente.`
+                tipo: resp?.requiere_autorizacion ? 'warning' : 'success',
+                mensaje: resp?.mensaje || (esEliminar ? 'Cliente desactivado correctamente.' : 'Cliente actualizado correctamente.')
             });
         } catch (err) {
             setAviso({
                 tipo: 'danger',
-                mensaje: `No se pudo desactivar el cliente: ${err?.message || 'Error en el servidor.'}`
+                mensaje: err?.message || 'Error al procesar la solicitud.'
             });
+        } finally {
+            setEnviandoAut(false);
+            setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
         }
     };
 
@@ -455,6 +473,24 @@ export default function GestionClientes() {
                     </div>
                 </div>
             )}
+
+            <ModalJustificacionObraStyle
+                abierto={modalAut.abierto}
+                tipoEntidad="Cliente"
+                accion={modalAut.accion}
+                identificador={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onCancelar={() =>
+                    setModalAut({
+                        abierto: false,
+                        accion: 'MODIFICACION',
+                        idRegistro: null,
+                        etiqueta: '',
+                        payload: null
+                    })
+                }
+                onConfirmar={confirmarSolicitud}
+            />
         </div>
     );
 }

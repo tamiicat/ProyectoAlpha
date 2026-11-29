@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
+import { ModalJustificacionObraStyle } from "../../components/ModalJustificacionObraStyle";
+
 
 const ROLES_CATALOGO = [
     { id_rol: 1, codigo: 'ADMIN_TI', nombre: 'Administrador' },
@@ -22,6 +24,14 @@ export default function GestionUsuarios() {
     const [busqueda, setBusqueda] = useState('');
     const [filtroRol, setFiltroRol] = useState('');
     const [usuarioEditando, setUsuarioEditando] = useState(null);
+    const [modalAut, setModalAut] = useState({
+        abierto: false,
+        accion: 'MODIFICACION',
+        idRegistro: null,
+        etiqueta: '',
+        payload: null
+    });
+    const [enviandoAut, setEnviandoAut] = useState(false);
 
     const mapearRolAId = (rolCrudo) => {
         if (typeof rolCrudo === 'number') return rolCrudo;
@@ -99,7 +109,7 @@ export default function GestionUsuarios() {
         if (avisoModal) setAvisoModal(null);
     };
 
-    const handleGuardarEdicion = async (e) => {
+    const handleGuardarEdicion = (e) => {
         e.preventDefault();
         setAvisoModal(null);
 
@@ -115,49 +125,61 @@ export default function GestionUsuarios() {
             activo: usuarioEditando.activo
         };
 
-        setGuardando(true);
-        try {
-            await apiFetch(`/usuarios/${payload.id_usuario}/`, {
-                method: 'PUT',
-                body: JSON.stringify(payload)
-            });
-            await cargarUsuarios();
-            setUsuarioEditando(null);
-            setAviso({
-                tipo: 'success',
-                mensaje: `Usuario "${payload.nombres} ${payload.apellidos}" actualizado correctamente.`
-            });
-        } catch (err) {
-            setAvisoModal({
-                tipo: 'danger',
-                mensaje: `No se pudo actualizar el usuario: ${err?.message || 'Error en el servidor.'}`
-            });
-        } finally {
-            setGuardando(false);
-        }
+        setUsuarioEditando(null);
+        setModalAut({
+            abierto: true,
+            accion: 'MODIFICACION',
+            idRegistro: payload.id_usuario,
+            etiqueta: `#${payload.id_usuario} - ${payload.nombres} ${payload.apellidos} (@${payload.usuario})`,
+            payload
+        });
     };
 
-    const handleDesactivar = async (usr) => {
-        const confirmar = window.confirm(
-            `¿Seguro que deseas desactivar al usuario "${usr.nombres} ${usr.apellidos}" (@${usr.usuario})?`
-        );
-        if (!confirmar) return;
-
+    const handleDesactivar = (usr) => {
         setAviso(null);
+        setModalAut({
+            abierto: true,
+            accion: 'ELIMINACION',
+            idRegistro: usr.id_usuario,
+            etiqueta: `#${usr.id_usuario} - ${usr.nombres} ${usr.apellidos} (@${usr.usuario})`,
+            payload: { activo: false }
+        });
+    };
+
+    const confirmarSolicitud = async (justificacion) => {
+        setEnviandoAut(true);
+        const esEliminar = modalAut.accion === 'ELIMINACION';
         try {
-            await apiFetch(`/usuarios/${usr.id_usuario}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: false })
+            const resp = await apiFetch(`/usuarios/${modalAut.idRegistro}/`, {
+                method: esEliminar ? 'DELETE' : 'PUT',
+                body: JSON.stringify(
+                    esEliminar
+                        ? { justificacion }
+                        : { ...modalAut.payload, justificacion }
+                )
             });
             await cargarUsuarios();
             setAviso({
-                tipo: 'success',
-                mensaje: `Usuario "${usr.nombres} ${usr.apellidos}" desactivado correctamente.`
+                tipo: resp?.requiere_autorizacion ? 'warning' : 'success',
+                mensaje:
+                    resp?.mensaje ||
+                    (esEliminar
+                        ? 'Solicitud de desactivación enviada al Administrador.'
+                        : 'Solicitud de modificación enviada al Administrador.')
             });
         } catch (err) {
             setAviso({
                 tipo: 'danger',
-                mensaje: `No se pudo desactivar el usuario: ${err?.message || 'Error en el servidor.'}`
+                mensaje: err?.message || 'No se pudo procesar la solicitud en el servidor.'
+            });
+        } finally {
+            setEnviandoAut(false);
+            setModalAut({
+                abierto: false,
+                accion: 'MODIFICACION',
+                idRegistro: null,
+                etiqueta: '',
+                payload: null
             });
         }
     };
@@ -507,6 +529,23 @@ export default function GestionUsuarios() {
                     </div>
                 </div>
             )}
+            <ModalJustificacionObraStyle
+                abierto={modalAut.abierto}
+                tipoEntidad="Usuario"
+                accion={modalAut.accion}
+                identificador={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onConfirmar={confirmarSolicitud}
+                onCancelar={() =>
+                    setModalAut({
+                        abierto: false,
+                        accion: 'MODIFICACION',
+                        idRegistro: null,
+                        etiqueta: '',
+                        payload: null
+                    })
+                }
+            />
         </div>
     );
 }
