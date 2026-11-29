@@ -2197,11 +2197,17 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
 
+    col_estado = None
+    for candidata_estado in ("estado", "estado_solicitud", "estado_aprobacion"):
+        if candidata_estado in cols_sol:
+            col_estado = candidata_estado
+            break
+
     sets: list[str] = []
     params: list[Any] = []
 
-    if "estado" in cols_sol:
-        sets.append("estado = %s")
+    if col_estado:
+        sets.append(f"{col_estado} = %s")
         params.append(nuevo_estado)
 
     if observacion:
@@ -2213,7 +2219,10 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
 
     if not sets:
         return JsonResponse(
-            {"error": "La tabla solicitud_articulo no tiene columnas actualizables esperadas."},
+            {
+                "error": "La tabla solicitud_articulo no tiene columnas 'estado' ni de observación esperadas.",
+                "columnas_detectadas": sorted(cols_sol),
+            },
             status=400,
         )
 
@@ -2241,6 +2250,7 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
             "id_solicitud": id_solicitud,
             "estado": nuevo_estado,
             "observacion": observacion,
+            "columna_estado_bd": col_estado,
             "mensaje": f"Solicitud {nuevo_estado.lower()} correctamente.",
         },
         status=200,
