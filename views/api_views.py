@@ -493,12 +493,17 @@ def api_ubicaciones(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_mermas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/mermas/ -> lista o registra mermas en bodega."""
+    from django.db import transaction
+
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
     if request.method == "GET":
-        if "R" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "R" not in role_perms.get("inventario_bodega", set()) and "R" not in role_perms.get(
+            "obras_mantencion", set()
+        ):
             return JsonResponse(
                 {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (R)."},
                 status=403,
@@ -525,7 +530,10 @@ def api_mermas(request: Any) -> JsonResponse:
         return JsonResponse({"mermas": mermas, "total": len(mermas)}, status=200)
 
     if request.method == "POST":
-        if "C" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
+        role_perms = RBAC_MATRIX.get(role, {})
+        if "C" not in role_perms.get("inventario_bodega", set()) and "C" not in role_perms.get(
+            "obras_mantencion", set()
+        ):
             return JsonResponse(
                 {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' (C)."},
                 status=403,
@@ -583,24 +591,33 @@ def api_mermas(request: Any) -> JsonResponse:
                 or ""
             ).strip()
         )
+        id_usr = _resolver_id_usuario_despacho(request) or 1
 
-        nueva_merma = _registrar_merma_sql(
-            id_articulo=id_articulo,
-            articulo_nombre=articulo_nombre,
-            cantidad=cantidad,
-            motivo=motivo,
-            justificacion=justificacion,
-            fecha_str=fecha_str or None,
-            usuario_ref=usuario_ref or None,
-            descontar_stock=True,
-        )
+        try:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                nueva_merma = _registrar_merma_sql(
+                    id_articulo=id_articulo,
+                    articulo_nombre=articulo_nombre,
+                    cantidad=cantidad,
+                    motivo=motivo,
+                    justificacion=justificacion,
+                    fecha_str=fecha_str or None,
+                    usuario_ref=usuario_ref or None,
+                    descontar_stock=True,
+                )
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error PostgreSQL al registrar merma: {exc}"}, status=500
+            )
+
         return JsonResponse(
             {"merma": nueva_merma, "mensaje": "Merma registrada correctamente."},
             status=201,
         )
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
-
 
 @csrf_exempt
 def api_proveedores(request: Any) -> JsonResponse:
