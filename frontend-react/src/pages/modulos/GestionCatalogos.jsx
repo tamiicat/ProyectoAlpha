@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
+import { ModalJustificacionObraStyle } from "../components/ModalJustificacionObraStyle";
 
 export default function GestionCatalogos() {
     const navigate = useNavigate();
@@ -561,13 +561,20 @@ export default function GestionCatalogos() {
                 </div>
             )}
 
-            <ModalJustificacion
-                abierto={modalAut.abierto}
-                accion={modalAut.accion}
-                entidadLabel={modalAut.etiqueta}
-                cargando={enviandoAut}
-                onConfirmar={confirmarSolicitud}
-                onCancelar={() => setModalAut({ abierto: false, modulo: 'categorias', accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            <ModalJustificacionObraStyle
+                abierto={modalJustificacion.abierto}
+                tipoEntidad={modalJustificacion.subtipo === "UBICACION" ? "Bodega / Ubicación" : "Categoría"}
+                accion={modalJustificacion.accion} // "MODIFICACION" o "ELIMINACION"
+                identificador={
+                    modalJustificacion.item
+                    ? `#${modalJustificacion.item.id} — ${modalJustificacion.item.nombre}`
+                    : ""
+                }
+                cargando={enviandoSolicitud}
+                onCancelar={() =>
+                    setModalJustificacion({ abierto: false, subtipo: "CATEGORIA", accion: "MODIFICACION", item: null })
+                }
+                onConfirmar={(textoJustificacion) => ejecutarAccionConJustificacion(textoJustificacion)}
             />
         </div>
     );

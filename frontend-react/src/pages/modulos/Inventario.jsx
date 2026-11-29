@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
+import { ModalJustificacionObraStyle } from "../components/ModalJustificacionObraStyle";
 
 export default function Inventario() {
     const navigate = useNavigate();
@@ -760,13 +760,18 @@ export default function Inventario() {
                 </div>
             )}
 
-            <ModalJustificacion
-                abierto={modalAut.abierto}
-                accion={modalAut.accion}
-                entidadLabel={modalAut.etiqueta}
-                cargando={enviandoAut}
-                onConfirmar={confirmarSolicitud}
-                onCancelar={() => setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            <ModalJustificacionObraStyle
+                abierto={modalJustificacion.abierto}
+                tipoEntidad="Artículo"
+                accion={modalJustificacion.accion} // "MODIFICACION" o "ELIMINACION"
+                identificador={
+                    modalJustificacion.item
+                    ? `#${modalJustificacion.item.id_articulo} — ${modalJustificacion.item.nombre}`
+                    : ""
+                }
+                cargando={enviandoSolicitud}
+                onCancelar={() => setModalJustificacion({ abierto: false, accion: "MODIFICACION", item: null })}
+                onConfirmar={(textoJustificacion) => ejecutarAccionConJustificacion(textoJustificacion)}
             />
         </div>
     );

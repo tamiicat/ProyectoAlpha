@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
+import { ModalJustificacionObraStyle } from "../components/ModalJustificacionObraStyle";
 
 export default function GestionProveedores() {
     const navigate = useNavigate();
@@ -474,13 +474,18 @@ export default function GestionProveedores() {
                 </div>
             )}
 
-            <ModalJustificacion
-                abierto={modalAut.abierto}
-                accion={modalAut.accion}
-                entidadLabel={modalAut.etiqueta}
-                cargando={enviandoAut}
-                onConfirmar={confirmarSolicitud}
-                onCancelar={() => setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            <ModalJustificacionObraStyle
+                abierto={modalJustificacion.abierto}
+                tipoEntidad="Proveedor"
+                accion={modalJustificacion.accion} // "MODIFICACION" o "ELIMINACION"
+                identificador={
+                    modalJustificacion.item
+                    ? `${modalJustificacion.item.rut || `#${modalJustificacion.item.id_proveedor}`} — ${modalJustificacion.item.razon_social}`
+                    : ""
+                }
+                cargando={enviandoSolicitud}
+                onCancelar={() => setModalJustificacion({ abierto: false, accion: "MODIFICACION", item: null })}
+                onConfirmar={(textoJustificacion) => ejecutarAccionConJustificacion(textoJustificacion)}
             />
         </div>
     );
