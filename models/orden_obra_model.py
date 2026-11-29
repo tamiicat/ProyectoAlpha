@@ -643,6 +643,8 @@ def _registrar_cardex_sql(
     cantidad: int,
     stock_resultante: int,
     costo_unitario: float,
+    id_detalle_factura: Optional[int] = None,
+    id_detalle_despacho: Optional[int] = None,
 ) -> Optional[int]:
     """Inserta movimiento en 'cardex' y devuelve id_movimiento."""
     try:
@@ -651,15 +653,17 @@ def _registrar_cardex_sql(
             cursor.execute(
                 """
                 INSERT INTO cardex (
-                    id_articulo, id_usuario, fecha, tipo,
-                    cantidad, stock_resultante, costo_unitario
+                    id_articulo, id_usuario, id_detalle_factura, id_detalle_despacho,
+                    fecha, tipo, cantidad, stock_resultante, costo_unitario
                 )
-                VALUES (%s, %s, NOW(), %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, NOW(), %s, %s, %s, %s)
                 RETURNING id_movimiento;
                 """,
                 [
                     id_articulo,
                     id_usuario,
+                    id_detalle_factura,
+                    id_detalle_despacho,
                     tipo_sql,
                     cantidad,
                     stock_resultante,
@@ -673,37 +677,97 @@ def _registrar_cardex_sql(
 
 
 def listar_movimientos_cardex() -> List[Dict[str, Any]]:
-    """Consulta el historial de movimientos desde 'cardex'."""
+    """Consulta el historial de movimientos desde 'cardex' con detalle_despacho y detalle_factura."""
     try:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT c.id_movimiento, c.id_articulo, c.id_usuario, c.fecha, c.tipo,
-                       c.cantidad, c.stock_resultante, c.costo_unitario,
-                       a.nombre, a.codigo_de_barras, u.usuario
+                SELECT
+                    c.id_movimiento,
+                    c.id_articulo,
+                    c.id_usuario,
+                    c.id_detalle_factura,
+                    c.id_detalle_despacho,
+                    c.fecha,
+                    c.tipo,
+                    c.cantidad,
+                    c.stock_resultante,
+                    c.costo_unitario,
+                    a.nombre,
+                    a.codigo_de_barras,
+                    u.usuario,
+                    dd.id_despacho,
+                    dd.cantidad AS cantidad_detalle_despacho,
+                    d.boleta AS boleta_despacho,
+                    d.fecha_despacho,
+                    d.direccion_entrega,
+                    df.id_factura,
+                    df.cantidad AS cantidad_detalle_factura,
+                    df.precio_unitario AS precio_detalle_factura,
+                    f.numero AS numero_factura,
+                    f.fecha_compra,
+                    f.comprobante AS comprobante_factura
                 FROM cardex c
                 JOIN articulo a ON a.id_articulo = c.id_articulo
                 JOIN usuario u ON u.id_usuario = c.id_usuario
+                LEFT JOIN detalle_despacho dd ON dd.id_detalle = c.id_detalle_despacho
+                LEFT JOIN despacho d ON d.id_despacho = dd.id_despacho
+                LEFT JOIN detalle_factura df ON df.id_detalle = c.id_detalle_factura
+                LEFT JOIN factura f ON f.id_factura = df.id_factura
                 ORDER BY c.fecha DESC, c.id_movimiento DESC;
                 """
             )
             rows = cursor.fetchall()
-            return [
-                {
-                    "id_movimiento": r[0],
-                    "id_articulo": r[1],
-                    "id_usuario": r[2],
-                    "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3]),
-                    "tipo": r[4],
-                    "cantidad": r[5],
-                    "stock_resultante": r[6],
-                    "costo_unitario": float(r[7]) if r[7] is not None else 0.0,
-                    "articulo": r[8],
-                    "sku": r[9] or f"ART-{r[1]}",
-                    "usuario": r[10],
-                }
-                for r in rows
-            ]
+            movimientos: List[Dict[str, Any]] = []
+            for r in rows:
+                id_desp = r[13]
+                boleta_desp = r[15]
+                id_fac = r[18]
+                num_fac = r[21]
+
+                if num_fac:
+                    ref_doc = f"FAC {num_fac}"
+                elif boleta_desp:
+                    ref_doc = f"BOL {boleta_desp}"
+                elif id_desp is not None:
+                    ref_doc = f"DESP #{id_desp}"
+                elif id_fac is not None:
+                    ref_doc = f"FAC #{id_fac}"
+                else:
+                    ref_doc = "Registro sistema"
+
+                movimientos.append(
+                    {
+                        "id_movimiento": r[0],
+                        "id_articulo": r[1],
+                        "id_usuario": r[2],
+                        "id_detalle_factura": r[3],
+                        "id_detalle_despacho": r[4],
+                        "fecha": r[5].isoformat() if hasattr(r[5], "isoformat") else str(r[5]),
+                        "tipo": r[6],
+                        "cantidad": r[7],
+                        "stock_resultante": r[8],
+                        "costo_unitario": float(r[9]) if r[9] is not None else 0.0,
+                        "articulo": r[10],
+                        "sku": r[11] or f"ART-{r[1]}",
+                        "usuario": r[12],
+                        "id_despacho": id_desp,
+                        "cantidad_detalle_despacho": r[14],
+                        "boleta_despacho": boleta_desp or "",
+                        "despacho": f"#{id_desp}" if id_desp is not None else "",
+                        "fecha_despacho": str(r[16]) if r[16] is not None else "",
+                        "direccion_entrega": r[17] or "",
+                        "id_factura": id_fac,
+                        "cantidad_detalle_factura": r[19],
+                        "precio_detalle_factura": float(r[20]) if r[20] is not None else 0.0,
+                        "numero_factura": num_fac or "",
+                        "factura": num_fac or (f"#{id_fac}" if id_fac is not None else ""),
+                        "fecha_compra": str(r[22]) if r[22] is not None else "",
+                        "comprobante_factura": r[23] or "",
+                        "referencia": ref_doc,
+                    }
+                )
+            return movimientos
     except Exception:
         return []
 

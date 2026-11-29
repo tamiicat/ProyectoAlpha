@@ -1,9 +1,10 @@
 ﻿"""Capa Vista (MVC): Endpoints REST de salud, obras, inventario, orquestación dual y sync offline."""
 
 import json
+import unicodedata
 from typing import Any
 
-from django.db import connection
+from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
@@ -13,6 +14,7 @@ from controllers.rbac_xss_controller import (
     sanitize_text_input,
 )
 from models.orden_obra_model import (
+    _registrar_cardex_sql,
     _registrar_merma_sql,
     buscar_inventario_filtrado,
     crear_item_inventario,
@@ -24,8 +26,16 @@ from models.orden_obra_model import (
     orquestar_movimiento_bodega,
     procesar_avance_obra,
     sincronizar_lote_offline,
-    _registrar_cardex_sql,
 )
+
+
+def _norm_tipo_cardex(valor: str) -> str:
+    """Normaliza tipos de movimiento sin tildes ni mayúsculas para filtros."""
+    return "".join(
+        ch
+        for ch in unicodedata.normalize("NFD", str(valor or "").strip().lower())
+        if unicodedata.category(ch) != "Mn"
+    )
 
 
 def _columnas_tabla_pg(nombre_tabla: str) -> set[str]:
@@ -494,8 +504,6 @@ def api_ubicaciones(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_mermas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/mermas/ -> lista o registra mermas en bodega."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -619,6 +627,7 @@ def api_mermas(request: Any) -> JsonResponse:
         )
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
+
 
 @csrf_exempt
 def api_proveedores(request: Any) -> JsonResponse:
@@ -768,8 +777,6 @@ def api_proveedores(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva un proveedor."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1058,8 +1065,6 @@ def api_clientes(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva un cliente."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1327,75 +1332,111 @@ def api_facturas(request: Any) -> JsonResponse:
                     id_usuario = None
 
         try:
-            with connection.cursor() as cursor:
-                if id_usuario is None:
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    if id_usuario is None:
+                        cursor.execute(
+                            "SELECT id_usuario FROM usuario WHERE activo = TRUE ORDER BY id_usuario ASC LIMIT 1;"
+                        )
+                        row_usr = cursor.fetchone()
+                        if row_usr and row_usr[0] is not None:
+                            id_usuario = int(row_usr[0])
+
+                    if id_usuario is None:
+                        return JsonResponse(
+                            {"error": "No se pudo determinar un id_usuario válido para la factura."},
+                            status=400,
+                        )
+
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usuario)])
+
                     cursor.execute(
-                        "SELECT id_usuario FROM usuario WHERE activo = TRUE ORDER BY id_usuario ASC LIMIT 1;"
+                        """
+                        INSERT INTO factura (
+                            id_proveedor,
+                            id_usuario,
+                            id_ubicacion,
+                            numero,
+                            fecha_compra,
+                            comprobante,
+                            monto_neto,
+                            iva,
+                            monto_bruto
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id_factura;
+                        """,
+                        [
+                            id_proveedor,
+                            id_usuario,
+                            id_ubicacion,
+                            numero[:30],
+                            fecha_compra or None,
+                            comprobante[:255] or None,
+                            monto_neto,
+                            iva,
+                            monto_bruto,
+                        ],
                     )
-                    row_usr = cursor.fetchone()
-                    if row_usr and row_usr[0] is not None:
-                        id_usuario = int(row_usr[0])
+                    id_factura_bd = int(cursor.fetchone()[0])
 
-                if id_usuario is None:
-                    return JsonResponse(
-                        {"error": "No se pudo determinar un id_usuario válido para la factura."},
-                        status=400,
-                    )
-
-                cursor.execute(
-                    """
-                    INSERT INTO factura (
-                        id_proveedor,
-                        id_usuario,
-                        id_ubicacion,
-                        numero,
-                        fecha_compra,
-                        comprobante,
-                        monto_neto,
-                        iva,
-                        monto_bruto
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    RETURNING id_factura;
-                    """,
-                    [
-                        id_proveedor,
-                        id_usuario,
-                        id_ubicacion,
-                        numero[:30],
-                        fecha_compra or None,
-                        comprobante[:255] or None,
-                        monto_neto,
-                        iva,
-                        monto_bruto,
-                    ],
-                )
-                id_factura_bd = int(cursor.fetchone()[0])
-
-                detalles = data.get("detalles") or data.get("items") or []
-                if isinstance(detalles, list):
-                    for det in detalles:
-                        if not isinstance(det, dict):
-                            continue
-                        try:
-                            id_art = int(det.get("id_articulo") or det.get("articulo_id"))
-                            cant = int(det.get("cantidad", 0))
-                            p_unit = float(det.get("precio_unitario", det.get("precio", 0)))
-                        except (TypeError, ValueError):
-                            continue
-                        if cant > 0:
-                            cursor.execute(
-                                """
-                                INSERT INTO detalle_factura (
-                                    id_factura,
-                                    id_articulo,
-                                    cantidad,
-                                    precio_unitario
+                    detalles = data.get("detalles") or data.get("items") or []
+                    if isinstance(detalles, list):
+                        for det in detalles:
+                            if not isinstance(det, dict):
+                                continue
+                            try:
+                                id_art = int(det.get("id_articulo") or det.get("articulo_id"))
+                                cant = int(det.get("cantidad", 0))
+                                p_unit = float(det.get("precio_unitario", det.get("precio", 0)))
+                            except (TypeError, ValueError):
+                                continue
+                            if cant > 0:
+                                cursor.execute(
+                                    """
+                                    INSERT INTO detalle_factura (
+                                        id_factura,
+                                        id_articulo,
+                                        cantidad,
+                                        precio_unitario
+                                    )
+                                    VALUES (%s, %s, %s, %s)
+                                    RETURNING id_detalle;
+                                    """,
+                                    [id_factura_bd, id_art, cant, p_unit],
                                 )
-                                VALUES (%s, %s, %s, %s);
-                                """,
-                                [id_factura_bd, id_art, cant, p_unit],
-                            )
+                                row_df = cursor.fetchone()
+                                id_detalle_fac_bd = (
+                                    int(row_df[0]) if row_df and row_df[0] is not None else None
+                                )
+
+                                cursor.execute(
+                                    "SELECT stock_actual, precio FROM articulo WHERE id_articulo = %s FOR UPDATE;",
+                                    [id_art],
+                                )
+                                row_art_f = cursor.fetchone()
+                                if row_art_f:
+                                    stock_actual_f = int(row_art_f[0] or 0)
+                                    costo_f = float(
+                                        p_unit if p_unit > 0 else (row_art_f[1] or 0.0)
+                                    )
+                                    nuevo_stock_f = stock_actual_f + cant
+                                    nuevo_estado_f = (
+                                        "sin stock" if nuevo_stock_f <= 0 else "en bodega"
+                                    )
+                                    cursor.execute(
+                                        "UPDATE articulo SET stock_actual = %s, estado = %s WHERE id_articulo = %s;",
+                                        [nuevo_stock_f, nuevo_estado_f, id_art],
+                                    )
+                                    _registrar_cardex_sql(
+                                        id_articulo=id_art,
+                                        id_usuario=id_usuario,
+                                        tipo_sql="ingreso",
+                                        cantidad=cant,
+                                        stock_resultante=nuevo_stock_f,
+                                        costo_unitario=costo_f,
+                                        id_detalle_factura=id_detalle_fac_bd,
+                                    )
         except Exception as exc:
             return JsonResponse(
                 {"error": f"Error al guardar factura en BD: {exc}"}, status=500
@@ -1674,8 +1715,6 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina un artículo en BD."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1824,11 +1863,10 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
         status=200,
     )
 
+
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita o desactiva categoría."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -2141,20 +2179,28 @@ def api_usuarios(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
+
 @require_rbac("inventario_bodega", "R")
 def api_cardex(request: Any) -> JsonResponse:
     """GET /api/v1/cardex/ -> consulta movimientos registrados en 'cardex'."""
     if request.method != "GET":
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
+    tipo_filtro = _norm_tipo_cardex(
+        sanitize_text_input(str(request.GET.get("tipo", "")).strip())
+    )
     movimientos = listar_movimientos_cardex()
+    if tipo_filtro and tipo_filtro not in ("todos", "todos los tipos"):
+        movimientos = [
+            m for m in movimientos if _norm_tipo_cardex(str(m.get("tipo", ""))) == tipo_filtro
+        ]
+
     return JsonResponse({"movimientos": movimientos, "total": len(movimientos)}, status=200)
+
 
 @csrf_exempt
 def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -2257,12 +2303,12 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
         status=200,
     )
 
+
 @csrf_exempt
 @require_rbac("obras_mantencion", "R")
 def api_obras(request: Any) -> JsonResponse:
     """GET/POST /api/v1/obras/ -> lista o crea obras reales en PostgreSQL."""
     from datetime import date
-    from django.db import transaction
 
     cols_obra = _columnas_tabla_pg("obra")
     pk_col = "id_obra" if "id_obra" in cols_obra else "id"
@@ -2424,6 +2470,7 @@ def api_obras(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
+
 @csrf_exempt
 def api_solicitudes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/solicitudes/ -> lista o crea solicitudes de artículos."""
@@ -2513,12 +2560,11 @@ def api_solicitudes(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
+
 @csrf_exempt
 @require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     """PUT/PATCH /api/v1/obras/<id_obra>/ -> edita o desactiva una obra."""
-    from django.db import transaction
-
     if request.method not in ("PUT", "PATCH"):
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
@@ -2557,12 +2603,11 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar obra: {exc}"}, status=500)
 
+
 @csrf_exempt
 @require_rbac("obras_mantencion", "C")
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """POST /api/v1/obras/<id_obra>/observaciones/ -> registra observación en obra."""
-    from django.db import transaction
-
     if request.method != "POST":
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
@@ -2739,8 +2784,6 @@ def api_despachos(request: Any) -> JsonResponse:
         )
 
     if request.method == "POST":
-        from django.db import transaction
-
         role = getattr(request, "jwt_role", None)
         if not role:
             return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -2857,7 +2900,9 @@ def api_despachos(request: Any) -> JsonResponse:
                             [nuevo_stock, nuevo_estado_art, id_art],
                         )
 
+                        id_detalle_desp_bd = None
                         if cols_det:
+                            pk_det = "id_detalle" if "id_detalle" in cols_det else None
                             c_det = [c for c in ("id_despacho", "id_articulo", "cantidad") if c in cols_det]
                             v_det = [
                                 v
@@ -2868,10 +2913,15 @@ def api_despachos(request: Any) -> JsonResponse:
                                 )
                                 if c in cols_det
                             ]
+                            returning_sql = f" RETURNING {pk_det};" if pk_det else ";"
                             cursor.execute(
-                                f"INSERT INTO detalle_despacho ({', '.join(c_det)}) VALUES ({', '.join(['%s'] * len(c_det))});",
+                                f"INSERT INTO detalle_despacho ({', '.join(c_det)}) VALUES ({', '.join(['%s'] * len(c_det))}){returning_sql}",
                                 v_det,
                             )
+                            if pk_det:
+                                row_det = cursor.fetchone()
+                                if row_det and row_det[0] is not None:
+                                    id_detalle_desp_bd = int(row_det[0])
 
                         _registrar_cardex_sql(
                             id_articulo=id_art,
@@ -2880,6 +2930,7 @@ def api_despachos(request: Any) -> JsonResponse:
                             cantidad=cant,
                             stock_resultante=nuevo_stock,
                             costo_unitario=precio_art,
+                            id_detalle_despacho=id_detalle_desp_bd,
                         )
 
             return JsonResponse(
@@ -2910,8 +2961,6 @@ def api_despachos(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza o elimina usuario."""
-    from django.db import transaction
-
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -3090,8 +3139,6 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
 @require_rbac("inventario_bodega", "U")
 def api_despacho_detalle(request: Any, id_despacho: int) -> JsonResponse:
     """PATCH /api/v1/despachos/<id_despacho>/ -> actualiza estado real en PostgreSQL."""
-    from django.db import transaction
-
     if request.method not in ("PATCH", "PUT"):
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
@@ -3127,8 +3174,6 @@ def api_despacho_detalle(request: Any, id_despacho: int) -> JsonResponse:
 @require_rbac("inventario_bodega", "R")
 def api_recepciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/recepciones/ -> lista o registra recepciones de compra."""
-    from django.db import transaction
-
     tabla_rec = None
     for candidata in ("recepcion_compra", "recepcion", "recepciones"):
         if _columnas_tabla_pg(candidata):
@@ -3285,8 +3330,6 @@ def api_recepciones(request: Any) -> JsonResponse:
 @require_rbac("inventario_bodega", "R")
 def api_reportes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/reportes/ -> lista o registra diagnósticos / reportes técnicos."""
-    from django.db import transaction
-
     tabla_rep = None
     for candidata in ("reporte_tecnico", "diagnostico_tecnico", "diagnostico", "reporte"):
         if _columnas_tabla_pg(candidata):
