@@ -563,18 +563,18 @@ export default function GestionCatalogos() {
 
             <ModalJustificacionObraStyle
                 abierto={modalAut.abierto}
-                tipoEntidad={modalAut.modulo === "ubicaciones" ? "Bodega / Ubicación" : "Categoría"}
+                tipoEntidad={modalAut.modulo === 'ubicaciones' ? 'Bodega / Ubicación' : 'Categoría'}
                 accion={modalAut.accion}
                 identificador={modalAut.etiqueta}
                 cargando={enviandoAut}
                 onCancelar={() =>
                     setModalAut({
                         abierto: false,
-                        modulo: "categorias",
-                        accion: "MODIFICACION",
+                        modulo: 'categorias',
+                        accion: 'MODIFICACION',
                         idRegistro: null,
-                        etiqueta: "",
-                        payload: null,
+                        etiqueta: '',
+                        payload: null
                     })
                 }
                 onConfirmar={confirmarSolicitud}

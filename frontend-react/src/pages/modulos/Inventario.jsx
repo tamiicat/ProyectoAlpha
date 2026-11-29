@@ -769,10 +769,10 @@ export default function Inventario() {
                 onCancelar={() =>
                     setModalAut({
                         abierto: false,
-                        accion: "MODIFICACION",
+                        accion: 'MODIFICACION',
                         idRegistro: null,
-                        etiqueta: "",
-                        payload: null,
+                        etiqueta: '',
+                        payload: null
                     })
                 }
                 onConfirmar={confirmarSolicitud}

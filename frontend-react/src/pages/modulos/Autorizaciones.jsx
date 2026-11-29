@@ -484,12 +484,15 @@ export default function Autorizaciones() {
                                             <p className="small mb-2">
                                                 <strong>Solicitante:</strong> {solicitudActiva.solicitante_nombre}
                                             </p>
-                                            <p className="small mb-3">
+                                            <p className="small mb-2">
                                                 <strong>Solicitud:</strong>{' '}
                                                 {solicitudActiva.accion === 'eliminacion' || solicitudActiva.accion === 'eliminar'
                                                     ? 'Eliminación'
                                                     : 'Modificación'}{' '}
                                                 en <strong>{solicitudActiva.modulo} #{solicitudActiva.id_registro}</strong>
+                                            </p>
+                                            <p className="small mb-3">
+                                                <strong>Justificación:</strong> {solicitudActiva.motivo || 'Sin detalle'}
                                             </p>
                                         </>
                                     )}
