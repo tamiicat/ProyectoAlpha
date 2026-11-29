@@ -16,6 +16,21 @@ export default function Cardex() {
     const [filasPorPagina, setFilasPorPagina] = useState(10);
     const [paginaActual, setPaginaActual] = useState(1);
 
+    const normalizarTexto = (txt) =>
+        String(txt || '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .trim();
+
+    const formatearDetalleDoc = (valor) => {
+        if (valor === null || valor === undefined || valor === '') return '—';
+        if (typeof valor === 'object') {
+            return valor.numero || valor.folio || valor.codigo || valor.id || JSON.stringify(valor);
+        }
+        return String(valor);
+    };
+
     useEffect(() => {
         setCargando(true);
         setErrorCarga('');
@@ -32,6 +47,8 @@ export default function Cardex() {
                         usuario_nombre: mov.usuario_nombre ?? mov.usuario ?? 'Usuario FYAG',
                         tipo_movimiento: mov.tipo_movimiento ?? mov.tipo ?? 'Ingreso',
                         referencia: mov.referencia ?? 'Registro sistema',
+                        detalle_despacho: mov.detalle_despacho ?? mov.id_detalle_despacho ?? null,
+                        detalle_factura: mov.detalle_factura ?? mov.id_detalle_factura ?? null,
                         cantidad: Number(mov.cantidad ?? 0),
                         stock_resultante: Number(mov.stock_resultante ?? mov.stock ?? 0),
                         costo_unitario: Number(mov.costo_unitario ?? mov.precio_neto ?? 0),
@@ -84,8 +101,8 @@ export default function Cardex() {
     };
 
     const esEgresoStock = (tipo, cantidad) => {
-        const t = String(tipo || '').toLowerCase();
-        if (t.includes('salida') || t.includes('egreso') || t.includes('merma')) return true;
+        const t = normalizarTexto(tipo);
+        if (t.includes('salida') || t.includes('egreso') || t.includes('merma') || t.includes('eliminacion')) return true;
         return Number(cantidad) < 0;
     };
 
@@ -95,7 +112,7 @@ export default function Cardex() {
     };
 
     const obtenerEstiloTipo = (tipo) => {
-        const tipoNormalizado = (tipo || '').toLowerCase();
+        const tipoNormalizado = normalizarTexto(tipo);
         if (tipoNormalizado.includes('ingreso')) {
             return {
                 claseBadge: 'bg-success text-white',
@@ -124,6 +141,20 @@ export default function Cardex() {
                 icono: 'bi-sliders'
             };
         }
+        if (tipoNormalizado.includes('modificacion')) {
+            return {
+                claseBadge: 'bg-info text-dark',
+                colorBorde: '#0dcaf0',
+                icono: 'bi-pencil-square'
+            };
+        }
+        if (tipoNormalizado.includes('eliminacion')) {
+            return {
+                claseBadge: 'bg-dark text-white',
+                colorBorde: '#212529',
+                icono: 'bi-trash-fill'
+            };
+        }
         return {
             claseBadge: 'bg-secondary text-white',
             colorBorde: '#6c757d',
@@ -134,13 +165,16 @@ export default function Cardex() {
     const movimientosFiltrados = movimientos.filter((mov) => {
         const coincideTipo =
             filtroTipo === '' ||
-            mov.tipo_movimiento.toLowerCase() === filtroTipo.toLowerCase();
-        const termino = busqueda.toLowerCase();
+            normalizarTexto(mov.tipo_movimiento) === normalizarTexto(filtroTipo);
+        const termino = normalizarTexto(busqueda);
         const coincideBusqueda =
+            !termino ||
             String(mov.id_cardex).includes(termino) ||
-            mov.articulo_nombre.toLowerCase().includes(termino) ||
-            mov.usuario_nombre.toLowerCase().includes(termino) ||
-            mov.referencia.toLowerCase().includes(termino);
+            normalizarTexto(mov.articulo_nombre).includes(termino) ||
+            normalizarTexto(mov.usuario_nombre).includes(termino) ||
+            normalizarTexto(mov.referencia).includes(termino) ||
+            normalizarTexto(formatearDetalleDoc(mov.detalle_despacho)).includes(termino) ||
+            normalizarTexto(formatearDetalleDoc(mov.detalle_factura)).includes(termino);
         return coincideTipo && coincideBusqueda;
     });
 
@@ -221,7 +255,7 @@ export default function Cardex() {
                                 onChange={(e) => setBusqueda(e.target.value)}
                                 className="form-control bg-light border-light shadow-sm"
                                 style={{ minHeight: '48px' }}
-                                placeholder="Buscar por ID de movimiento, artículo, usuario o referencia..."
+                                placeholder="Buscar por ID, artículo, usuario, referencia, despacho o factura..."
                             />
                         </div>
                         <div className="col-12 col-md-4">
@@ -236,6 +270,8 @@ export default function Cardex() {
                                 <option value="Salida">Salida</option>
                                 <option value="Merma">Merma</option>
                                 <option value="Ajuste">Ajuste</option>
+                                <option value="Modificación">Modificación</option>
+                                <option value="Eliminación">Eliminación</option>
                             </select>
                         </div>
                     </div>
@@ -277,6 +313,8 @@ export default function Cardex() {
                                     <th className="py-3">Usuario</th>
                                     <th className="py-3 text-center">Tipo</th>
                                     <th className="py-3">Referencia</th>
+                                    <th className="py-3">Det. Despacho</th>
+                                    <th className="py-3">Det. Factura</th>
                                     <th className="py-3 text-center">Cant.</th>
                                     <th className="py-3 text-center">Stock Result.</th>
                                     <th className="py-3 text-end px-4">Costo Unit.</th>
@@ -285,13 +323,13 @@ export default function Cardex() {
                             <tbody>
                                 {cargando ? (
                                     <tr>
-                                        <td colSpan="9" className="text-center py-4 text-muted">
+                                        <td colSpan="11" className="text-center py-4 text-muted">
                                             Cargando movimientos del Cardex...
                                         </td>
                                     </tr>
                                 ) : movimientosPaginados.length === 0 ? (
                                     <tr>
-                                        <td colSpan="9" className="text-center py-4 text-muted">
+                                        <td colSpan="11" className="text-center py-4 text-muted">
                                             {errorCarga
                                                 ? 'No hay datos disponibles por un error de conexión o autenticación.'
                                                 : 'No se encontraron movimientos con los filtros aplicados.'}
@@ -323,6 +361,8 @@ export default function Cardex() {
                                                     </span>
                                                 </td>
                                                 <td className="small text-muted">{mov.referencia}</td>
+                                                <td className="small text-muted">{formatearDetalleDoc(mov.detalle_despacho)}</td>
+                                                <td className="small text-muted">{formatearDetalleDoc(mov.detalle_factura)}</td>
                                                 <td
                                                     className={`text-center fw-bold ${
                                                         cantSignada >= 0 ? 'text-success' : 'text-danger'
@@ -393,6 +433,12 @@ export default function Cardex() {
                                                 <div className="small text-muted mb-3">
                                                     <div><i className="bi bi-person me-2"></i>{mov.usuario_nombre}</div>
                                                     <div><i className="bi bi-file-text me-2"></i>{mov.referencia}</div>
+                                                    {mov.detalle_despacho && (
+                                                        <div><i className="bi bi-truck me-2"></i>Despacho: {formatearDetalleDoc(mov.detalle_despacho)}</div>
+                                                    )}
+                                                    {mov.detalle_factura && (
+                                                        <div><i className="bi bi-receipt me-2"></i>Factura: {formatearDetalleDoc(mov.detalle_factura)}</div>
+                                                    )}
                                                 </div>
 
                                                 <div className="row g-2 bg-white rounded-3 p-2 border mb-3 text-center">
@@ -524,6 +570,12 @@ export default function Cardex() {
                                 </p>
                                 <p className="mb-2">
                                     <span className="fw-bold text-muted">Documento / Referencia:</span> {movimientoSeleccionado.referencia}
+                                </p>
+                                <p className="mb-2">
+                                    <span className="fw-bold text-muted">Detalle Despacho:</span> {formatearDetalleDoc(movimientoSeleccionado.detalle_despacho)}
+                                </p>
+                                <p className="mb-2">
+                                    <span className="fw-bold text-muted">Detalle Factura:</span> {formatearDetalleDoc(movimientoSeleccionado.detalle_factura)}
                                 </p>
                                 <p className="mb-0">
                                     <span className="fw-bold text-muted">Responsable:</span> {movimientoSeleccionado.usuario_nombre}

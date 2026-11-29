@@ -22,6 +22,12 @@ export default function GestionObras() {
     const [obraDetalles, setObraDetalles] = useState(null);
     const [nuevaObservacion, setNuevaObservacion] = useState('');
 
+    // Estado para modal de justificación (edición o eliminación pendiente de aprobación)
+    const [solicitudJustificacion, setSolicitudJustificacion] = useState(null); // { tipo: 'modificacion' | 'eliminacion', obra, payload }
+    const [motivoJustificacion, setMotivoJustificacion] = useState('');
+    const [enviandoJustificacion, setEnviandoJustificacion] = useState(false);
+    const [errorJustificacion, setErrorJustificacion] = useState('');
+
     const estadoInicialFormulario = {
         id_obra: null,
         codigo_obra: '',
@@ -50,6 +56,7 @@ export default function GestionObras() {
         estado: (o.estado || 'pendiente').toLowerCase(),
         fecha_inicio: o.fecha_inicio ?? '',
         fecha_termino: o.fecha_termino ?? null,
+        observaciones: o.observaciones ?? o.observacion ?? '',
         activo: o.activo !== undefined ? Boolean(o.activo) : true,
         detalles: Array.isArray(o.detalles)
             ? o.detalles.map((det, dIdx) => ({
@@ -138,6 +145,17 @@ export default function GestionObras() {
         return tipo ? tipo.charAt(0).toUpperCase() + tipo.slice(1) : 'General';
     };
 
+    const obtenerResumenObservacion = (obra) => {
+        if (obra.observaciones && String(obra.observaciones).trim()) {
+            return obra.observaciones;
+        }
+        if (obra.detalles && obra.detalles.length > 0) {
+            const ultima = obra.detalles[obra.detalles.length - 1];
+            return ultima.observaciones || 'Sin observaciones';
+        }
+        return 'Sin observaciones';
+    };
+
     const handleAbrirNuevaObra = () => {
         setAviso(null);
         setAvisoModalObra(null);
@@ -188,50 +206,62 @@ export default function GestionObras() {
             return;
         }
 
+        // Si es edición, no se aplica directo: pasa al cuadro emergente de justificación
+        if (modoEdicion) {
+            const payloadEditar = {
+                codigo_obra: codigoLimpio,
+                id_usuario: Number(formData.id_usuario),
+                id_cliente: Number(formData.id_cliente),
+                nombre: formData.nombre.trim(),
+                tipo: formData.tipo,
+                estado: formData.estado,
+                fecha_inicio: formData.fecha_inicio,
+                fecha_termino: formData.fecha_termino || null,
+                activo: formData.activo
+            };
+
+            const obraOriginal = obras.find((o) => Number(o.id_obra) === Number(formData.id_obra)) || {
+                id_obra: formData.id_obra,
+                codigo_obra: codigoLimpio,
+                nombre: formData.nombre.trim()
+            };
+
+            setMostrarModalObra(false);
+            setMotivoJustificacion('');
+            setErrorJustificacion('');
+            setSolicitudJustificacion({
+                tipo: 'modificacion',
+                obra: obraOriginal,
+                payload: payloadEditar
+            });
+            return;
+        }
+
         setGuardandoObra(true);
         try {
-            if (modoEdicion) {
-                const payloadEditar = {
-                    codigo_obra: codigoLimpio,
-                    id_usuario: Number(formData.id_usuario),
-                    id_cliente: Number(formData.id_cliente),
-                    nombre: formData.nombre.trim(),
-                    tipo: formData.tipo,
-                    estado: formData.estado,
-                    fecha_inicio: formData.fecha_inicio,
-                    fecha_termino: formData.fecha_termino || null,
-                    activo: formData.activo
-                };
+            const payloadCrear = {
+                codigo_obra: codigoLimpio,
+                id_usuario: Number(formData.id_usuario),
+                id_cliente: Number(formData.id_cliente),
+                nombre: formData.nombre.trim(),
+                tipo: formData.tipo,
+                estado: formData.estado,
+                fecha_inicio: formData.fecha_inicio,
+                fecha_termino: formData.fecha_termino || null,
+                activo: true,
+                observaciones_inicial: formData.observacion_inicial.trim() || null
+            };
 
-                await apiFetch(`/obras/${formData.id_obra}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify(payloadEditar)
-                });
-            } else {
-                const payloadCrear = {
-                    codigo_obra: codigoLimpio,
-                    id_usuario: Number(formData.id_usuario),
-                    id_cliente: Number(formData.id_cliente),
-                    nombre: formData.nombre.trim(),
-                    tipo: formData.tipo,
-                    estado: formData.estado,
-                    fecha_inicio: formData.fecha_inicio,
-                    fecha_termino: formData.fecha_termino || null,
-                    activo: true,
-                    observaciones_inicial: formData.observacion_inicial.trim() || null
-                };
-
-                await apiFetch('/obras/', {
-                    method: 'POST',
-                    body: JSON.stringify(payloadCrear)
-                });
-            }
+            await apiFetch('/obras/', {
+                method: 'POST',
+                body: JSON.stringify(payloadCrear)
+            });
 
             await cargarObrasYCatalogos();
             setMostrarModalObra(false);
             setAviso({
                 tipo: 'success',
-                mensaje: modoEdicion ? 'Obra actualizada correctamente.' : 'Obra creada correctamente.'
+                mensaje: 'Obra creada correctamente.'
             });
         } catch (err) {
             setAvisoModalObra({
@@ -243,23 +273,58 @@ export default function GestionObras() {
         }
     };
 
-    const handleEliminarObra = async (obra) => {
-        const confirmar = window.confirm(`¿Seguro que deseas desactivar/eliminar la obra "${obra.nombre}" (${obra.codigo_obra})?`);
-        if (!confirmar) return;
-
+    const handleEliminarObra = (obra) => {
         setAviso(null);
+        setMotivoJustificacion('');
+        setErrorJustificacion('');
+        setSolicitudJustificacion({
+            tipo: 'eliminacion',
+            obra,
+            payload: { activo: false }
+        });
+    };
+
+    const handleEnviarJustificacion = async (e) => {
+        e.preventDefault();
+        if (!solicitudJustificacion) return;
+
+        const motivoLimpio = motivoJustificacion.trim();
+        if (!motivoLimpio) {
+            setErrorJustificacion('Debes ingresar una justificación obligatoria para continuar.');
+            return;
+        }
+
+        setEnviandoJustificacion(true);
+        setErrorJustificacion('');
+
+        const { tipo, obra, payload } = solicitudJustificacion;
+
         try {
-            await apiFetch(`/obras/${obra.id_obra}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: false })
+            await apiFetch('/autorizaciones/', {
+                method: 'POST',
+                body: JSON.stringify({
+                    modulo: 'Gestión de Obras',
+                    tabla_afectada: 'obra',
+                    id_registro: obra.id_obra,
+                    accion: tipo,
+                    motivo: motivoLimpio,
+                    justificacion: motivoLimpio,
+                    datos_propuestos: payload
+                })
             });
-            await cargarObrasYCatalogos();
-            setAviso({ tipo: 'success', mensaje: `Obra "${obra.nombre}" desactivada correctamente.` });
-        } catch (err) {
+
+            setSolicitudJustificacion(null);
+            setMotivoJustificacion('');
             setAviso({
-                tipo: 'danger',
-                mensaje: `No se pudo desactivar la obra: ${err?.message || 'Error en el servidor.'}`
+                tipo: 'warning',
+                mensaje: `Solicitud de ${tipo === 'eliminacion' ? 'eliminación' : 'modificación'} para "${obra.nombre}" (${obra.codigo_obra}) enviada. El cambio no se aplicará hasta que un superior lo apruebe.`
             });
+        } catch (err) {
+            setErrorJustificacion(
+                `No se pudo enviar la solicitud de autorización: ${err?.message || 'Error en el servidor.'}`
+            );
+        } finally {
+            setEnviandoJustificacion(false);
         }
     };
 
@@ -366,6 +431,7 @@ export default function GestionObras() {
                                     <th className="py-3">Encargado</th>
                                     <th className="py-3 text-center">Tipo</th>
                                     <th className="py-3">Inicio / Término</th>
+                                    <th className="py-3">Observaciones</th>
                                     <th className="py-3 text-center">Estado</th>
                                     <th className="py-3 text-center px-4">Acciones</th>
                                 </tr>
@@ -373,13 +439,13 @@ export default function GestionObras() {
                             <tbody>
                                 {cargando ? (
                                     <tr>
-                                        <td colSpan="8" className="text-center py-4 text-muted">
+                                        <td colSpan="9" className="text-center py-4 text-muted">
                                             Cargando obras desde el servidor...
                                         </td>
                                     </tr>
                                 ) : obras.length === 0 ? (
                                     <tr>
-                                        <td colSpan="8" className="text-center py-4 text-muted">
+                                        <td colSpan="9" className="text-center py-4 text-muted">
                                             {errorCarga
                                                 ? 'No hay datos disponibles por un error de conexión o autenticación.'
                                                 : 'No hay obras registradas en el servidor.'}
@@ -404,6 +470,11 @@ export default function GestionObras() {
                                                 <div>{obra.fecha_inicio}</div>
                                                 <div>{obra.fecha_termino ? obra.fecha_termino : 'Sin término'}</div>
                                             </td>
+                                            <td className="small text-muted" style={{ maxWidth: '220px' }}>
+                                                <div className="text-truncate" title={obtenerResumenObservacion(obra)}>
+                                                    {obtenerResumenObservacion(obra)}
+                                                </div>
+                                            </td>
                                             <td className="text-center">{obtenerBadgeEstado(obra.estado)}</td>
                                             <td className="text-center px-4">
                                                 <div className="d-flex justify-content-center gap-2">
@@ -423,7 +494,7 @@ export default function GestionObras() {
                                                         type="button"
                                                         onClick={() => handleAbrirEditarObra(obra)}
                                                         className="btn btn-sm btn-outline-primary"
-                                                        title="Editar obra"
+                                                        title="Solicitar edición de obra"
                                                     >
                                                         <i className="bi bi-pencil-square"></i>
                                                     </button>
@@ -431,7 +502,7 @@ export default function GestionObras() {
                                                         type="button"
                                                         onClick={() => handleEliminarObra(obra)}
                                                         className="btn btn-sm btn-outline-danger"
-                                                        title="Eliminar obra"
+                                                        title="Solicitar eliminación de obra"
                                                     >
                                                         <i className="bi bi-trash"></i>
                                                     </button>
@@ -463,6 +534,13 @@ export default function GestionObras() {
                             </div>
                             <form onSubmit={handleGuardarObra}>
                                 <div className="modal-body p-4">
+                                    {modoEdicion && (
+                                        <div className="alert alert-info py-2 small mb-3" role="alert">
+                                            <i className="bi bi-shield-lock me-2"></i>
+                                            Al guardar, se te pedirá una justificación y el cambio quedará pendiente de aprobación por un superior.
+                                        </div>
+                                    )}
+
                                     {avisoModalObra && (
                                         <div
                                             className={`alert alert-${avisoModalObra.tipo} alert-dismissible fade show rounded-3 mb-3 d-flex justify-content-between align-items-center`}
@@ -621,7 +699,94 @@ export default function GestionObras() {
                                         className="btn text-white rounded-pill px-4 fw-semibold"
                                         style={{ backgroundColor: '#2b3d52' }}
                                     >
-                                        {guardandoObra ? 'Guardando...' : (modoEdicion ? 'Guardar Cambios' : 'Crear Obra')}
+                                        {guardandoObra ? 'Guardando...' : (modoEdicion ? 'Continuar y Justificar' : 'Crear Obra')}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Modal de Justificación Obligatoria (Edición / Eliminación) */}
+            {solicitudJustificacion && (
+                <div className="modal d-block" tabIndex="-1" style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }}>
+                    <div className="modal-dialog modal-dialog-centered">
+                        <div className="modal-content border-0 shadow-lg" style={{ borderRadius: '20px', overflow: 'hidden' }}>
+                            <div
+                                className="modal-header px-4 py-3 text-white"
+                                style={{
+                                    backgroundColor:
+                                        solicitudJustificacion.tipo === 'eliminacion' ? '#dc3545' : '#2b3d52'
+                                }}
+                            >
+                                <h5 className="modal-title fw-semibold">
+                                    <i className="bi bi-shield-exclamation me-2"></i>
+                                    Justificar {solicitudJustificacion.tipo === 'eliminacion' ? 'Eliminación' : 'Edición'} de Obra
+                                </h5>
+                                <button
+                                    type="button"
+                                    className="btn-close btn-close-white"
+                                    disabled={enviandoJustificacion}
+                                    onClick={() => setSolicitudJustificacion(null)}
+                                ></button>
+                            </div>
+                            <form onSubmit={handleEnviarJustificacion}>
+                                <div className="modal-body p-4">
+                                    {errorJustificacion && (
+                                        <div className="alert alert-danger py-2 small mb-3" role="alert">
+                                            {errorJustificacion}
+                                        </div>
+                                    )}
+
+                                    <p className="small mb-2">
+                                        <strong>Obra:</strong> {solicitudJustificacion.obra.codigo_obra} — {solicitudJustificacion.obra.nombre}
+                                    </p>
+                                    <p className="small text-muted mb-3">
+                                        Esta acción <strong>no se aplicará de inmediato</strong>. Se enviará al panel de Autorizaciones para que un superior la apruebe o rechace.
+                                    </p>
+
+                                    <label className="form-label fw-semibold text-muted small">
+                                        Motivo / Justificación obligatoria ({motivoJustificacion.length}/500)
+                                    </label>
+                                    <textarea
+                                        maxLength={500}
+                                        required
+                                        disabled={enviandoJustificacion}
+                                        rows="4"
+                                        value={motivoJustificacion}
+                                        onChange={(e) => {
+                                            setMotivoJustificacion(e.target.value);
+                                            if (errorJustificacion) setErrorJustificacion('');
+                                        }}
+                                        className="form-control bg-light"
+                                        placeholder={`Indique por qué necesita ${
+                                            solicitudJustificacion.tipo === 'eliminacion' ? 'eliminar' : 'editar'
+                                        } esta obra...`}
+                                    ></textarea>
+                                </div>
+                                <div className="modal-footer px-4 py-3 bg-light">
+                                    <button
+                                        type="button"
+                                        disabled={enviandoJustificacion}
+                                        className="btn btn-outline-secondary rounded-pill px-4"
+                                        onClick={() => setSolicitudJustificacion(null)}
+                                    >
+                                        Cancelar
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={enviandoJustificacion}
+                                        className={`btn text-white rounded-pill px-4 fw-semibold ${
+                                            solicitudJustificacion.tipo === 'eliminacion' ? 'btn-danger' : ''
+                                        }`}
+                                        style={
+                                            solicitudJustificacion.tipo === 'eliminacion'
+                                                ? {}
+                                                : { backgroundColor: '#2b3d52' }
+                                        }
+                                    >
+                                        {enviandoJustificacion ? 'Enviando...' : 'Enviar para Aprobación'}
                                     </button>
                                 </div>
                             </form>
