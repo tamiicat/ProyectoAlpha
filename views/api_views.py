@@ -1674,7 +1674,7 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
 
 
 @csrf_exempt
-@require_rbac("autorizaciones")
+@require_rbac("autorizaciones", "R")
 def api_autorizaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/autorizaciones/ -> lista o resuelve solicitudes de autorización."""
     role = getattr(request, "jwt_role", None)
