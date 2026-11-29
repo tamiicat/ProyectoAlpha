@@ -87,6 +87,7 @@ def _resolver_id_usuario_despacho(request: Any) -> int | None:
         pass
     return None
 
+
 def _encolar_autorizacion_supabase(
     request: Any,
     tabla_afectada: str,
@@ -97,7 +98,7 @@ def _encolar_autorizacion_supabase(
     datos_propuestos: dict[str, Any],
     etiqueta_registro: str = "",
 ) -> JsonResponse:
-    """Guarda la solicitud PENDIENTE en Supabase (tabla autorizacion) sin alterar aún la tabla maestra."""
+    """Guarda la solicitud pendiente en Supabase (tabla autorizacion) sin alterar aún la tabla maestra."""
     if not justificacion or len(justificacion.strip()) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -144,7 +145,7 @@ def _encolar_autorizacion_supabase(
                         fecha_resolucion
                     )
                     VALUES (
-                        NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'PENDIENTE', FALSE, CURRENT_DATE, NULL
+                        NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'pendiente', FALSE, CURRENT_DATE, NULL
                     )
                     RETURNING id_autorizacion;
                     """,
@@ -169,7 +170,7 @@ def _encolar_autorizacion_supabase(
                     "motivo": motivo_resumen,
                     "justificacion": just_limpia,
                     "datos_propuestos": json.dumps(payload_json),
-                    "estado": "PENDIENTE",
+                    "estado": "pendiente",
                     "ejecutada": False,
                 }
                 c_list = [k for k in candidatos if k in cols_aut]
@@ -187,7 +188,7 @@ def _encolar_autorizacion_supabase(
             {
                 "requiere_autorizacion": True,
                 "id_autorizacion": id_aut,
-                "estado": "PENDIENTE",
+                "estado": "pendiente",
                 "mensaje": "Solicitud enviada al Administrador para su validación.",
             },
             status=202,
@@ -240,6 +241,7 @@ def _ejecutar_cambio_autorizado(
     if sets:
         params.append(int(id_registro))
         cursor.execute(f"UPDATE {tabla} SET {', '.join(sets)} WHERE {pk_col} = %s;", params)
+
 
 def health_check(request):
     """GET /api/v1/health/ -> verifica estado del backend y conexión a base de datos."""
@@ -1018,7 +1020,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
         )
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar proveedor: {exc}"}, status=500)
-    
+
 
 @csrf_exempt
 def api_clientes(request: Any) -> JsonResponse:
@@ -1673,7 +1675,6 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
 
 @csrf_exempt
 @require_rbac("autorizaciones")
-@csrf_exempt
 def api_autorizaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/autorizaciones/ -> lista o resuelve solicitudes de autorización."""
     role = getattr(request, "jwt_role", None)
@@ -1687,10 +1688,10 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 status=403,
             )
 
-        estado_filtro = sanitize_text_input(request.GET.get("estado", "")).strip().upper()
+        estado_filtro = sanitize_text_input(request.GET.get("estado", "")).strip().lower()
         where_sql = ""
         params: list[Any] = []
-        if estado_filtro in ("PENDIENTE", "APROBADA", "RECHAZADA"):
+        if estado_filtro in ("pendiente", "aprobada", "rechazada"):
             where_sql = "WHERE a.estado = %s"
             params.append(estado_filtro)
 
@@ -1717,7 +1718,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     LEFT JOIN usuario u ON u.id_usuario = a.id_solicitante
                     {where_sql}
                     ORDER BY
-                        CASE WHEN a.estado = 'PENDIENTE' THEN 0 ELSE 1 END,
+                        CASE WHEN a.estado = 'pendiente' THEN 0 ELSE 1 END,
                         a.id_autorizacion DESC;
                     """,
                     params,
@@ -1764,11 +1765,11 @@ def api_autorizaciones(request: Any) -> JsonResponse:
         id_aut = data.get("id_autorizacion") or data.get("id")
         estado_nuevo = sanitize_text_input(
             str(data.get("estado", data.get("accion", ""))).strip()
-        ).upper()
+        ).lower()
 
-        if not id_aut or estado_nuevo not in ("APROBADA", "RECHAZADA"):
+        if not id_aut or estado_nuevo not in ("aprobada", "rechazada"):
             return JsonResponse(
-                {"error": "Indique id_autorizacion y estado ('APROBADA' o 'RECHAZADA')."},
+                {"error": "Indique id_autorizacion y estado ('aprobada' o 'rechazada')."},
                 status=400,
             )
 
@@ -1791,14 +1792,14 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                         return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
 
                     tabla_afectada, accion_aut, raw_datos, estado_actual = fila
-                    if str(estado_actual).upper() != "PENDIENTE":
+                    if str(estado_actual).lower() != "pendiente":
                         return JsonResponse(
                             {"error": f"La solicitud ya fue resuelta ({estado_actual})."},
                             status=409,
                         )
 
                     ejecutada_flag = False
-                    if estado_nuevo == "APROBADA":
+                    if estado_nuevo == "aprobada":
                         datos_dict = (
                             raw_datos if isinstance(raw_datos, dict) else json.loads(raw_datos or "{}")
                         )
@@ -1822,7 +1823,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     "id_autorizacion": int(id_aut),
                     "estado": estado_nuevo,
                     "ejecutada": ejecutada_flag,
-                    "mensaje": f"Solicitud {estado_nuevo.lower()} y reflejada en Supabase.",
+                    "mensaje": f"Solicitud {estado_nuevo} y reflejada en Supabase.",
                 },
                 status=200,
             )
@@ -1830,7 +1831,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             return JsonResponse({"error": f"Error al procesar autorización: {exc}"}, status=500)
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
-    
+
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "C")
@@ -2150,6 +2151,7 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
         )
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar categoría: {exc}"}, status=500)
+
 
 @csrf_exempt
 def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
@@ -3019,7 +3021,7 @@ def api_despachos(request: Any) -> JsonResponse:
                             "obra": mapa_obras.get(id_obr, ""),
                             "id_usuario": id_usr,
                             "usuario": mapa_usuarios.get(id_usr, ""),
-                            "estado": rec.get("estado") or "PENDIENTE",
+                            "estado": rec.get("estado") or "pendiente",
                             "observacion": rec.get("observacion") or "",
                             "fecha_despacho": str(f_desp) if f_desp else None,
                             "fecha_entrega": str(f_ent) if f_ent else None,
