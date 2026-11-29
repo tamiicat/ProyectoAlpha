@@ -123,7 +123,6 @@ const CONFIG_ROLES = {
       {
         grupo: 'Supervisión y Control',
         items: [
-          { label: 'Autorizaciones', ruta: '/autorizaciones', icono: 'bi-shield-check' },
           { label: 'Ver Inventario', ruta: '/inventario', icono: 'bi-box-seam' },
           { label: 'Cardex', ruta: '/cardex', icono: 'bi-journal-text' },
           { label: 'Ver Mermas', ruta: '/ver-mermas', icono: 'bi-clipboard-x' },
