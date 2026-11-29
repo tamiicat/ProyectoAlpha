@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
+import ModalJustificacion from './ModalJustificacion';
 
 export default function GestionCatalogos() {
     const navigate = useNavigate();
@@ -12,6 +13,8 @@ export default function GestionCatalogos() {
     const [errorCarga, setErrorCarga] = useState('');
     const [aviso, setAviso] = useState(null); // { tipo: 'success' | 'danger' | 'warning', mensaje: string }
     const [guardando, setGuardando] = useState(false);
+    const [modalAut, setModalAut] = useState({ abierto: false, modulo: 'categorias', accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
+    const [enviandoAut, setEnviandoAut] = useState(false);
 
     // Modal Categoría
     const [modalCat, setModalCat] = useState(false);
@@ -103,65 +106,51 @@ export default function GestionCatalogos() {
 
     const guardarCategoria = async (e) => {
         e.preventDefault();
+        const payload = {
+            nombre: formCat.nombre.trim(),
+            activo: formCat.activo
+        };
+
+        if (editandoCat) {
+            setModalCat(false);
+            setModalAut({
+                abierto: true,
+                modulo: 'categorias',
+                accion: 'MODIFICACION',
+                idRegistro: formCat.id_categoria,
+                etiqueta: `Categoría #${formCat.id_categoria} - ${payload.nombre}`,
+                payload
+            });
+            return;
+        }
+
         setGuardando(true);
         try {
-            const payload = {
-                nombre: formCat.nombre.trim(),
-                activo: formCat.activo
-            };
-
-            if (editandoCat) {
-                await apiFetch(`/categorias/${formCat.id_categoria}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify(payload)
-                });
-            } else {
-                await apiFetch('/categorias/', {
-                    method: 'POST',
-                    body: JSON.stringify(payload)
-                });
-            }
-
+            await apiFetch('/categorias/', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
             await cargarDatos();
             setModalCat(false);
-            setAviso({
-                tipo: 'success',
-                mensaje: editandoCat
-                    ? 'Categoría actualizada correctamente.'
-                    : 'Categoría creada correctamente.'
-            });
+            setAviso({ tipo: 'success', mensaje: 'Categoría creada correctamente.' });
         } catch (err) {
             setModalCat(false);
-            setAviso({
-                tipo: 'danger',
-                mensaje: `No se pudo guardar la categoría: ${err?.message || 'Error en el servidor.'}`
-            });
+            setAviso({ tipo: 'danger', mensaje: `No se pudo guardar la categoría: ${err?.message || 'Error en el servidor.'}` });
         } finally {
             setGuardando(false);
         }
     };
 
-    const toggleActivoCat = async (cat) => {
-        const accion = cat.activo ? 'desactivar' : 'reactivar';
-        if (!window.confirm(`¿Seguro que deseas ${accion} la categoría "${cat.nombre}"?`)) return;
-
+    const toggleActivoCat = (cat) => {
         setAviso(null);
-        try {
-            await apiFetch(`/categorias/${cat.id_categoria}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: !cat.activo })
-            });
-            await cargarDatos();
-            setAviso({
-                tipo: 'success',
-                mensaje: `Categoría "${cat.nombre}" ${cat.activo ? 'desactivada' : 'reactivada'} correctamente.`
-            });
-        } catch (err) {
-            setAviso({
-                tipo: 'danger',
-                mensaje: `No se pudo ${accion} la categoría: ${err?.message || 'Error en el servidor.'}`
-            });
-        }
+        setModalAut({
+            abierto: true,
+            modulo: 'categorias',
+            accion: cat.activo ? 'ELIMINACION' : 'MODIFICACION',
+            idRegistro: cat.id_categoria,
+            etiqueta: `Categoría #${cat.id_categoria} - ${cat.nombre}`,
+            payload: { activo: !cat.activo }
+        });
     };
 
     // === CRUD UBICACIONES ===
@@ -186,65 +175,75 @@ export default function GestionCatalogos() {
 
     const guardarUbicacion = async (e) => {
         e.preventDefault();
+        const payload = {
+            bodega: formUb.bodega.trim(),
+            detalle: formUb.detalle.trim(),
+            activo: formUb.activo
+        };
+
+        if (editandoUb) {
+            setModalUb(false);
+            setModalAut({
+                abierto: true,
+                modulo: 'ubicaciones',
+                accion: 'MODIFICACION',
+                idRegistro: formUb.id_ubicacion,
+                etiqueta: `Bodega #${formUb.id_ubicacion} - ${payload.bodega}`,
+                payload
+            });
+            return;
+        }
+
         setGuardando(true);
         try {
-            const payload = {
-                bodega: formUb.bodega.trim(),
-                detalle: formUb.detalle.trim(),
-                activo: formUb.activo
-            };
-
-            if (editandoUb) {
-                await apiFetch(`/ubicaciones/${formUb.id_ubicacion}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify(payload)
-                });
-            } else {
-                await apiFetch('/ubicaciones/', {
-                    method: 'POST',
-                    body: JSON.stringify(payload)
-                });
-            }
-
+            await apiFetch('/ubicaciones/', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
             await cargarDatos();
             setModalUb(false);
-            setAviso({
-                tipo: 'success',
-                mensaje: editandoUb
-                    ? 'Ubicación actualizada correctamente.'
-                    : 'Ubicación creada correctamente.'
-            });
+            setAviso({ tipo: 'success', mensaje: 'Ubicación creada correctamente.' });
         } catch (err) {
             setModalUb(false);
-            setAviso({
-                tipo: 'danger',
-                mensaje: `No se pudo guardar la ubicación: ${err?.message || 'Error en el servidor.'}`
-            });
+            setAviso({ tipo: 'danger', mensaje: `No se pudo guardar la ubicación: ${err?.message || 'Error en el servidor.'}` });
         } finally {
             setGuardando(false);
         }
     };
 
-    const toggleActivoUb = async (ub) => {
-        const accion = ub.activo ? 'desactivar' : 'reactivar';
-        if (!window.confirm(`¿Seguro que deseas ${accion} la ubicación "${ub.bodega}"?`)) return;
-
+    const toggleActivoUb = (ub) => {
         setAviso(null);
+        setModalAut({
+            abierto: true,
+            modulo: 'ubicaciones',
+            accion: ub.activo ? 'ELIMINACION' : 'MODIFICACION',
+            idRegistro: ub.id_ubicacion,
+            etiqueta: `Bodega #${ub.id_ubicacion} - ${ub.bodega}`,
+            payload: { activo: !ub.activo }
+        });
+    };
+
+    const confirmarSolicitud = async (justificacion) => {
+        setEnviandoAut(true);
+        const esEliminar = modalAut.accion === 'ELIMINACION';
         try {
-            await apiFetch(`/ubicaciones/${ub.id_ubicacion}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: !ub.activo })
+            const resp = await apiFetch(`/${modalAut.modulo}/${modalAut.idRegistro}/`, {
+                method: esEliminar ? 'DELETE' : 'PUT',
+                body: JSON.stringify(esEliminar ? { justificacion } : { ...modalAut.payload, justificacion })
             });
             await cargarDatos();
             setAviso({
-                tipo: 'success',
-                mensaje: `Ubicación "${ub.bodega}" ${ub.activo ? 'desactivada' : 'reactivada'} correctamente.`
+                tipo: resp?.requiere_autorizacion ? 'warning' : 'success',
+                mensaje: resp?.mensaje || 'Cambio aplicado correctamente en Supabase.'
             });
         } catch (err) {
             setAviso({
                 tipo: 'danger',
-                mensaje: `No se pudo ${accion} la ubicación: ${err?.message || 'Error en el servidor.'}`
+                mensaje: err?.message || 'Error al procesar la solicitud.'
             });
+        } finally {
+            setEnviandoAut(false);
+            setModalAut({ abierto: false, modulo: 'categorias', accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
         }
     };
 
@@ -561,6 +560,15 @@ export default function GestionCatalogos() {
                     </div>
                 </div>
             )}
+
+            <ModalJustificacion
+                abierto={modalAut.abierto}
+                accion={modalAut.accion}
+                entidadLabel={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onConfirmar={confirmarSolicitud}
+                onCancelar={() => setModalAut({ abierto: false, modulo: 'categorias', accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            />
         </div>
     );
 }

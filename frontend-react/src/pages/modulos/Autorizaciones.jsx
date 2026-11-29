@@ -54,21 +54,28 @@ export default function Autorizaciones() {
         if (resAutorizaciones.status === 'fulfilled') {
             const data = resAutorizaciones.value;
             const lista = Array.isArray(data) ? data : (data.autorizaciones || data.results || []);
-            const normalizadas = lista.map((item, idx) => ({
-                id_autorizacion: item.id_autorizacion ?? item.id ?? idx + 1,
-                id_usuario_solicitante: item.id_usuario_solicitante ?? item.id_solicitante ?? null,
-                solicitante_nombre: item.solicitante_nombre ?? item.solicitante ?? 'Usuario FYAG',
-                id_usuario_autorizador: item.id_usuario_autorizador ?? item.id_autorizador ?? null,
-                autorizador_nombre: item.autorizador_nombre ?? item.autorizador ?? null,
-                modulo: item.modulo ?? item.tabla_afectada ?? 'General',
-                id_registro: item.id_registro ?? item.id_movimiento ?? '-',
-                accion: (item.accion ?? 'modificacion').toLowerCase(),
-                motivo: item.motivo ?? item.justificacion ?? '',
-                fecha_solicitud: item.fecha_solicitud ?? item.created_at ?? '',
-                fecha_respuesta: item.fecha_respuesta ?? item.fecha_resolucion ?? null,
-                estado: (item.estado ?? 'pendiente').toLowerCase(),
-                observaciones: item.observaciones ?? ''
-            }));
+            const normalizadas = lista.map((item, idx) => {
+                const datosProp = item.datos_propuestos || {};
+                const idReg = datosProp.id_registro ?? item.id_registro ?? item.id_movimiento ?? '-';
+                const textoMotivo = item.justificacion
+                    ? `${item.motivo ? item.motivo + ' — ' : ''}${item.justificacion}`
+                    : (item.motivo ?? '');
+                return {
+                    id_autorizacion: item.id_autorizacion ?? item.id ?? idx + 1,
+                    id_usuario_solicitante: item.id_usuario_solicitante ?? item.id_solicitante ?? null,
+                    solicitante_nombre: item.solicitante_nombre ?? item.solicitante ?? 'Usuario FYAG',
+                    id_usuario_autorizador: item.id_usuario_autorizador ?? item.id_autorizador ?? null,
+                    autorizador_nombre: item.autorizador_nombre ?? item.autorizador ?? null,
+                    modulo: (item.tabla_afectada ?? item.modulo ?? 'General').toUpperCase(),
+                    id_registro: idReg,
+                    accion: (item.accion ?? 'modificacion').toLowerCase(),
+                    motivo: textoMotivo,
+                    fecha_solicitud: item.fecha_solicitud ?? item.created_at ?? '',
+                    fecha_respuesta: item.fecha_respuesta ?? item.fecha_resolucion ?? null,
+                    estado: (item.estado ?? 'pendiente').toLowerCase(),
+                    observaciones: item.observaciones ?? ''
+                };
+            });
             setAutorizaciones(normalizadas);
         } else {
             setAutorizaciones([]);
@@ -144,19 +151,25 @@ export default function Autorizaciones() {
         setGuardando(true);
         setErrorModal('');
 
-        const endpoint =
-            tipoModal === 'solicitud'
-                ? `/solicitudes/${solicitudActiva.id_solicitud}/`
-                : `/autorizaciones/${solicitudActiva.id_autorizacion}/`;
+        const esSolicitudArt = tipoModal === 'solicitud';
+        const endpoint = esSolicitudArt
+            ? `/solicitudes/${solicitudActiva.id_solicitud}/`
+            : `/autorizaciones/`;
 
-        const payload = {
-            estado: accionModal,
-            observaciones: observacionesRespuesta.trim()
-        };
+        const payload = esSolicitudArt
+            ? {
+                  estado: accionModal,
+                  observaciones: observacionesRespuesta.trim()
+              }
+            : {
+                  id_autorizacion: solicitudActiva.id_autorizacion,
+                  estado: accionModal.toUpperCase(), // 'APROBADA' | 'RECHAZADA'
+                  observaciones: observacionesRespuesta.trim()
+              };
 
         try {
             await apiFetch(endpoint, {
-                method: 'PATCH',
+                method: esSolicitudArt ? 'PATCH' : 'POST',
                 body: JSON.stringify(payload)
             });
 

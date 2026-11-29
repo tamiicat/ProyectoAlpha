@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
+import ModalJustificacion from './ModalJustificacion';
 
 export default function Inventario() {
     const navigate = useNavigate();
@@ -22,6 +23,8 @@ export default function Inventario() {
 
     // Estado para el modal de edición
     const [articuloEditando, setArticuloEditando] = useState(null);
+    const [modalAut, setModalAut] = useState({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
+    const [enviandoAut, setEnviandoAut] = useState(false);
 
     const cargarInventario = async () => {
         setCargando(true);
@@ -189,7 +192,7 @@ export default function Inventario() {
         }));
     };
 
-    const handleGuardarEdicion = async (e) => {
+    const handleGuardarEdicion = (e) => {
         e.preventDefault();
         if (!articuloEditando) return;
 
@@ -204,34 +207,47 @@ export default function Inventario() {
             precio: Number(articuloEditando.precio)
         };
 
-        try {
-            await apiFetch(`/inventario/items/${id}/`, {
-                method: 'PATCH',
-                body: JSON.stringify(payload)
-            });
-            setArticuloEditando(null);
-            setAvisoAccion(`Artículo #${id} actualizado correctamente.`);
-            await cargarInventario();
-        } catch (err) {
-            setAvisoAccion(`Error al actualizar artículo #${id}: ${err.message}`);
-        }
+        setArticuloEditando(null);
+        setModalAut({
+            abierto: true,
+            accion: 'MODIFICACION',
+            idRegistro: id,
+            etiqueta: `#${id} - ${payload.nombre}`,
+            payload
+        });
     };
 
-    const handleEliminar = async (articulo) => {
-        const confirmar = window.confirm(
-            `¿Seguro que deseas eliminar "${articulo.nombre}" (ID: ${articulo.id_articulo})?`
-        );
-        if (!confirmar) return;
-
+    const handleEliminar = (articulo) => {
         setAvisoAccion('');
+        setModalAut({
+            abierto: true,
+            accion: 'ELIMINACION',
+            idRegistro: articulo.id_articulo,
+            etiqueta: `#${articulo.id_articulo} - ${articulo.nombre}`,
+            payload: { activo: false }
+        });
+    };
+
+    const confirmarSolicitud = async (justificacion) => {
+        setEnviandoAut(true);
+        const esEliminar = modalAut.accion === 'ELIMINACION';
         try {
-            await apiFetch(`/inventario/items/${articulo.id_articulo}/`, {
-                method: 'DELETE'
+            const resp = await apiFetch(`/inventario/items/${modalAut.idRegistro}/`, {
+                method: esEliminar ? 'DELETE' : 'PATCH',
+                body: JSON.stringify(esEliminar ? { justificacion } : { ...modalAut.payload, justificacion })
             });
-            setAvisoAccion(`Artículo #${articulo.id_articulo} eliminado correctamente.`);
+            setAvisoAccion(
+                resp?.mensaje ||
+                    (esEliminar
+                        ? `Artículo #${modalAut.idRegistro} eliminado correctamente.`
+                        : `Artículo #${modalAut.idRegistro} actualizado correctamente.`)
+            );
             await cargarInventario();
         } catch (err) {
-            setAvisoAccion(`Error al eliminar artículo #${articulo.id_articulo}: ${err.message}`);
+            setAvisoAccion(`Error al procesar artículo #${modalAut.idRegistro}: ${err.message}`);
+        } finally {
+            setEnviandoAut(false);
+            setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
         }
     };
 
@@ -743,6 +759,15 @@ export default function Inventario() {
                     </div>
                 </div>
             )}
+
+            <ModalJustificacion
+                abierto={modalAut.abierto}
+                accion={modalAut.accion}
+                entidadLabel={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onConfirmar={confirmarSolicitud}
+                onCancelar={() => setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            />
         </div>
     );
 }

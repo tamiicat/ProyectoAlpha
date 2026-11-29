@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
+import ModalJustificacion from './ModalJustificacion';
 
 export default function GestionProveedores() {
     const navigate = useNavigate();
@@ -14,6 +15,8 @@ export default function GestionProveedores() {
     const [mostrarModal, setMostrarModal] = useState(false);
     const [modoEdicion, setModoEdicion] = useState(false);
     const [guardando, setGuardando] = useState(false);
+    const [modalAut, setModalAut] = useState({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
+    const [enviandoAut, setEnviandoAut] = useState(false);
 
     const estadoInicial = {
         id_proveedor: null,
@@ -104,24 +107,29 @@ export default function GestionProveedores() {
             activo: formData.activo
         };
 
+        if (modoEdicion) {
+            setMostrarModal(false);
+            setModalAut({
+                abierto: true,
+                accion: 'MODIFICACION',
+                idRegistro: formData.id_proveedor,
+                etiqueta: `#${formData.id_proveedor} - ${payload.razon_social}`,
+                payload
+            });
+            return;
+        }
+
         setGuardando(true);
         try {
-            if (modoEdicion) {
-                await apiFetch(`/proveedores/${formData.id_proveedor}/`, {
-                    method: 'PUT',
-                    body: JSON.stringify(payload)
-                });
-            } else {
-                await apiFetch('/proveedores/', {
-                    method: 'POST',
-                    body: JSON.stringify(payload)
-                });
-            }
+            await apiFetch('/proveedores/', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
             await cargarProveedores();
             setMostrarModal(false);
             setAviso({
                 tipo: 'success',
-                mensaje: modoEdicion ? 'Proveedor actualizado correctamente.' : 'Proveedor registrado correctamente.'
+                mensaje: 'Proveedor registrado correctamente.'
             });
         } catch (err) {
             setAvisoModal({
@@ -133,28 +141,38 @@ export default function GestionProveedores() {
         }
     };
 
-    const handleDesactivar = async (proveedor) => {
-        const confirmar = window.confirm(
-            `¿Seguro que deseas desactivar al proveedor "${proveedor.razon_social}" (RUT: ${proveedor.rut})?`
-        );
-        if (!confirmar) return;
-
+    const handleDesactivar = (proveedor) => {
         setAviso(null);
+        setModalAut({
+            abierto: true,
+            accion: 'ELIMINACION',
+            idRegistro: proveedor.id_proveedor,
+            etiqueta: `#${proveedor.id_proveedor} - ${proveedor.razon_social}`,
+            payload: { activo: false }
+        });
+    };
+
+    const confirmarSolicitud = async (justificacion) => {
+        setEnviandoAut(true);
+        const esEliminar = modalAut.accion === 'ELIMINACION';
         try {
-            await apiFetch(`/proveedores/${proveedor.id_proveedor}/`, {
-                method: 'PATCH',
-                body: JSON.stringify({ activo: false })
+            const resp = await apiFetch(`/proveedores/${modalAut.idRegistro}/`, {
+                method: esEliminar ? 'DELETE' : 'PUT',
+                body: JSON.stringify(esEliminar ? { justificacion } : { ...modalAut.payload, justificacion })
             });
             await cargarProveedores();
             setAviso({
-                tipo: 'success',
-                mensaje: `Proveedor "${proveedor.razon_social}" desactivado correctamente.`
+                tipo: resp?.requiere_autorizacion ? 'warning' : 'success',
+                mensaje: resp?.mensaje || (esEliminar ? 'Proveedor desactivado correctamente.' : 'Proveedor actualizado correctamente.')
             });
         } catch (err) {
             setAviso({
                 tipo: 'danger',
-                mensaje: `No se pudo desactivar el proveedor: ${err?.message || 'Error en el servidor.'}`
+                mensaje: err?.message || 'Error al procesar la solicitud.'
             });
+        } finally {
+            setEnviandoAut(false);
+            setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null });
         }
     };
 
@@ -455,6 +473,15 @@ export default function GestionProveedores() {
                     </div>
                 </div>
             )}
+
+            <ModalJustificacion
+                abierto={modalAut.abierto}
+                accion={modalAut.accion}
+                entidadLabel={modalAut.etiqueta}
+                cargando={enviandoAut}
+                onConfirmar={confirmarSolicitud}
+                onCancelar={() => setModalAut({ abierto: false, accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
+            />
         </div>
     );
 }
