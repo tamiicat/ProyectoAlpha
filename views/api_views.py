@@ -2149,7 +2149,6 @@ def api_cardex(request: Any) -> JsonResponse:
     movimientos = listar_movimientos_cardex()
     return JsonResponse({"movimientos": movimientos, "total": len(movimientos)}, status=200)
 
-
 @csrf_exempt
 def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
@@ -2185,21 +2184,51 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
             status=400,
         )
 
+    obs_raw = (
+        data.get("observacion")
+        or data.get("observaciones")
+        or data.get("comentarios")
+        or data.get("motivo")
+        or ""
+    )
+    observacion = sanitize_text_input(str(obs_raw).strip())
+
     cols_sol = _columnas_tabla_pg("solicitud_articulo")
     pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    sets: list[str] = []
+    params: list[Any] = []
+
+    if "estado" in cols_sol:
+        sets.append("estado = %s")
+        params.append(nuevo_estado)
+
+    if observacion:
+        for col_obs in ("observacion", "observaciones", "comentarios", "motivo_rechazo", "observacion_supervisor"):
+            if col_obs in cols_sol:
+                sets.append(f"{col_obs} = %s")
+                params.append(observacion)
+                break
+
+    if not sets:
+        return JsonResponse(
+            {"error": "La tabla solicitud_articulo no tiene columnas actualizables esperadas."},
+            status=400,
+        )
+
+    params.append(id_solicitud)
 
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                if "estado" in cols_sol:
-                    cursor.execute(
-                        f"UPDATE solicitud_articulo SET estado = %s WHERE {pk_col} = %s;",
-                        [nuevo_estado, id_solicitud],
-                    )
-                    if cursor.rowcount == 0:
-                        return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
+                cursor.execute(
+                    f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
+                    params,
+                )
+                if cursor.rowcount == 0:
+                    return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
     except Exception as exc:
         return JsonResponse(
             {"error": f"Error PostgreSQL al actualizar solicitud: {exc}"},
@@ -2211,6 +2240,7 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
             "id": id_solicitud,
             "id_solicitud": id_solicitud,
             "estado": nuevo_estado,
+            "observacion": observacion,
             "mensaje": f"Solicitud {nuevo_estado.lower()} correctamente.",
         },
         status=200,
@@ -2384,7 +2414,6 @@ def api_obras(request: Any) -> JsonResponse:
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
 
-
 @csrf_exempt
 @require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
@@ -2428,7 +2457,6 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
         return JsonResponse({"id_obra": id_obra, "actualizado": True}, status=200)
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar obra: {exc}"}, status=500)
-
 
 @csrf_exempt
 @require_rbac("obras_mantencion", "C")
