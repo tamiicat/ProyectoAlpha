@@ -24,6 +24,7 @@ from models.orden_obra_model import (
     orquestar_movimiento_bodega,
     procesar_avance_obra,
     sincronizar_lote_offline,
+    _registrar_cardex_sql,
 )
 
 
