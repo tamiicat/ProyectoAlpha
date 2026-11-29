@@ -2189,6 +2189,7 @@ def api_solicitudes(request: Any) -> JsonResponse:
 @require_rbac("obras_mantencion", "R")
 def api_obras(request: Any) -> JsonResponse:
     """GET/POST /api/v1/obras/ -> lista o crea obras reales en PostgreSQL."""
+    from datetime import date
     from django.db import transaction
 
     cols_obra = _columnas_tabla_pg("obra")
@@ -2290,6 +2291,23 @@ def api_obras(request: Any) -> JsonResponse:
         fecha_termino = data.get("fecha_termino") or None
         activo = bool(data.get("activo", True))
 
+        def _parse_fecha(valor: Any) -> date | None:
+            if not valor:
+                return None
+            txt = str(valor).strip()
+            try:
+                return date.fromisoformat(txt[:10])
+            except ValueError:
+                return None
+
+        dt_inicio = _parse_fecha(fecha_inicio)
+        dt_termino = _parse_fecha(fecha_termino)
+        if dt_inicio and dt_termino and dt_termino < dt_inicio:
+            return JsonResponse(
+                {"error": "La fecha de término no puede ser anterior a la fecha de inicio."},
+                status=400,
+            )
+
         campos: list[str] = []
         valores: list[Any] = []
         candidatos = {
@@ -2335,8 +2353,9 @@ def api_obras(request: Any) -> JsonResponse:
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
 
+
 @csrf_exempt
-@require_rbac("inventario_bodega", "U")
+@require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     """PUT/PATCH /api/v1/obras/<id_obra>/ -> edita o desactiva una obra."""
     from django.db import transaction
@@ -2381,7 +2400,7 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
 
 
 @csrf_exempt
-@require_rbac("inventario_bodega", "C")
+@require_rbac("obras_mantencion", "C")
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """POST /api/v1/obras/<id_obra>/observaciones/ -> registra observación en obra."""
     from django.db import transaction
