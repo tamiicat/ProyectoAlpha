@@ -89,7 +89,6 @@ def _resolver_id_usuario_despacho(request: Any) -> int | None:
     return None
 
 
-<<<<<<< HEAD
 def _extraer_justificacion(data: dict[str, Any]) -> str:
     """Extrae motivo o justificación si viene en la petición."""
     if not isinstance(data, dict):
@@ -103,53 +102,6 @@ def _extraer_justificacion(data: dict[str, Any]) -> str:
     return ""
 
 
-def _crear_solicitud_autorizacion_bd(
-    *,
-    id_usuario: int,
-    modulo: str,
-    accion: str,
-    motivo: str,
-    id_registro: int | None = None,
-    datos_propuestos: dict[str, Any] | list[Any] | None = None,
-) -> int | None:
-    """Inserta una solicitud PENDIENTE en la tabla autorizacion si existe."""
-    cols_aut = _columnas_tabla_pg("autorizacion")
-    if not cols_aut:
-        return None
-
-    pk_aut = "id_autorizacion" if "id_autorizacion" in cols_aut else "id"
-    payload_str = (
-        json.dumps(datos_propuestos, ensure_ascii=False)
-        if datos_propuestos is not None
-        else None
-    )
-    candidatos_aut: dict[str, Any] = {
-        "id_usuario": id_usuario,
-        "modulo": modulo[:80],
-        "registro": modulo[:80],
-        "tabla": modulo[:80],
-        "id_registro": id_registro,
-        "accion": accion[:40],
-        "motivo": motivo[:500],
-        "justificacion": motivo[:500],
-        "datos_propuestos": payload_str,
-        "estado": "PENDIENTE",
-    }
-    c_sql = [c for c in candidatos_aut if c in cols_aut]
-    v_sql = [candidatos_aut[c] for c in c_sql]
-    if not c_sql:
-        return None
-
-    with transaction.atomic():
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usuario)])
-            cursor.execute(
-                f"INSERT INTO autorizacion ({', '.join(c_sql)}) VALUES ({', '.join(['%s'] * len(c_sql))}) RETURNING {pk_aut};",
-                v_sql,
-            )
-            row = cursor.fetchone()
-            return int(row[0]) if row and row[0] is not None else None
-=======
 def _encolar_autorizacion_supabase(
     request: Any,
     tabla_afectada: str,
@@ -172,7 +124,6 @@ def _encolar_autorizacion_supabase(
     accion_norm = accion.strip().upper()  # 'MODIFICACION' o 'ELIMINACION'
     just_limpia = sanitize_text_input(justificacion.strip())[:500]
 
-    # Guardamos el ID y la columna PK dentro de datos_propuestos para aplicarlos al aprobar
     payload_json = {
         **datos_propuestos,
         "id_registro": int(id_registro),
@@ -188,67 +139,69 @@ def _encolar_autorizacion_supabase(
         return JsonResponse({"error": "La tabla 'autorizacion' no existe en Supabase."}, status=500)
 
     try:
-        with connection.cursor() as cursor:
-            if "id_solicitante" in cols_aut and "tabla_afectada" in cols_aut:
-                cursor.execute(
-                    """
-                    INSERT INTO autorizacion (
-                        id_movimiento,
-                        id_solicitante,
-                        id_autorizador,
-                        tabla_afectada,
-                        accion,
-                        motivo,
-                        justificacion,
-                        datos_propuestos,
-                        estado,
-                        ejecutada,
-                        fecha_solicitud,
-                        fecha_resolucion
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_solicitante)])
+                if "id_solicitante" in cols_aut and "tabla_afectada" in cols_aut:
+                    cursor.execute(
+                        """
+                        INSERT INTO autorizacion (
+                            id_movimiento,
+                            id_solicitante,
+                            id_autorizador,
+                            tabla_afectada,
+                            accion,
+                            motivo,
+                            justificacion,
+                            datos_propuestos,
+                            estado,
+                            ejecutada,
+                            fecha_solicitud,
+                            fecha_resolucion
+                        )
+                        VALUES (
+                            NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'pendiente', FALSE, CURRENT_DATE, NULL
+                        )
+                        RETURNING id_autorizacion;
+                        """,
+                        [
+                            int(id_solicitante),
+                            tabla_norm[:100],
+                            accion_norm,
+                            motivo_resumen,
+                            just_limpia,
+                            json.dumps(payload_json, ensure_ascii=False),
+                        ],
                     )
-                    VALUES (
-                        NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'pendiente', FALSE, CURRENT_DATE, NULL
+                else:
+                    candidatos = {
+                        "id_solicitante": int(id_solicitante),
+                        "id_usuario": int(id_solicitante),
+                        "tabla_afectada": tabla_norm[:100],
+                        "modulo": tabla_norm.upper(),
+                        "id_registro": int(id_registro),
+                        "accion": accion_norm,
+                        "motivo": motivo_resumen,
+                        "justificacion": just_limpia,
+                        "datos_propuestos": json.dumps(payload_json, ensure_ascii=False),
+                        "estado": "pendiente",
+                        "ejecutada": False,
+                    }
+                    c_list = [k for k in candidatos if k in cols_aut]
+                    v_list = [candidatos[k] for k in c_list]
+                    ph = ["%s::jsonb" if k == "datos_propuestos" else "%s" for k in c_list]
+                    pk_aut = "id_autorizacion" if "id_autorizacion" in cols_aut else "id"
+                    cursor.execute(
+                        f"INSERT INTO autorizacion ({', '.join(c_list)}) VALUES ({', '.join(ph)}) RETURNING {pk_aut};",
+                        v_list,
                     )
-                    RETURNING id_autorizacion;
-                    """,
-                    [
-                        int(id_solicitante),
-                        tabla_norm[:100],
-                        accion_norm,
-                        motivo_resumen,
-                        just_limpia,
-                        json.dumps(payload_json),
-                    ],
-                )
-            else:
-                # Respaldo dinámico por si alguna columna tiene alias
-                candidatos = {
-                    "id_solicitante": int(id_solicitante),
-                    "id_usuario": int(id_solicitante),
-                    "tabla_afectada": tabla_norm[:100],
-                    "modulo": tabla_norm.upper(),
-                    "id_registro": int(id_registro),
-                    "accion": accion_norm,
-                    "motivo": motivo_resumen,
-                    "justificacion": just_limpia,
-                    "datos_propuestos": json.dumps(payload_json),
-                    "estado": "pendiente",
-                    "ejecutada": False,
-                }
-                c_list = [k for k in candidatos if k in cols_aut]
-                v_list = [candidatos[k] for k in c_list]
-                ph = ["%s::jsonb" if k == "datos_propuestos" else "%s" for k in c_list]
-                pk_aut = "id_autorizacion" if "id_autorizacion" in cols_aut else "id"
-                cursor.execute(
-                    f"INSERT INTO autorizacion ({', '.join(c_list)}) VALUES ({', '.join(ph)}) RETURNING {pk_aut};",
-                    v_list,
-                )
 
-            id_aut = int(cursor.fetchone()[0])
+                id_aut = int(cursor.fetchone()[0])
 
         return JsonResponse(
             {
                 "requiere_autorizacion": True,
+                "pendiente_autorizacion": True,
                 "id_autorizacion": id_aut,
                 "estado": "pendiente",
                 "mensaje": "Solicitud enviada al Administrador para su validación.",
@@ -268,7 +221,7 @@ def _ejecutar_cambio_autorizado(
     """Ejecuta en Supabase la modificación o eliminación aprobada por el Administrador."""
     tabla = tabla_afectada.strip().lower()
     acc = accion.strip().upper()
-    id_registro = datos.get("id_registro")
+    id_registro = datos.get("id_registro") or datos.get("id")
 
     pk_map = {
         "proveedor": "id_proveedor",
@@ -276,6 +229,8 @@ def _ejecutar_cambio_autorizado(
         "categoria": "id_categoria",
         "ubicacion": "id_ubicacion",
         "articulo": "id_articulo",
+        "obra": "id_obra",
+        "usuario": "id_usuario",
     }
     if tabla not in pk_map or id_registro is None:
         raise ValueError(f"Datos insuficientes para aplicar cambio en '{tabla}'.")
@@ -283,17 +238,23 @@ def _ejecutar_cambio_autorizado(
     pk_col = datos.get("pk_col") or pk_map[tabla]
     cols_validas = _columnas_tabla_pg(tabla)
 
-    if acc == "ELIMINACION":
+    if acc in ("ELIMINACION", "ELIMINAR", "DELETE"):
         if "activo" in cols_validas:
-            cursor.execute(f"UPDATE {tabla} SET activo = FALSE WHERE {pk_col} = %s;", [int(id_registro)])
+            cursor.execute(
+                f"UPDATE {tabla} SET activo = FALSE WHERE {pk_col} = %s;",
+                [int(id_registro)],
+            )
         else:
-            cursor.execute(f"DELETE FROM {tabla} WHERE {pk_col} = %s;", [int(id_registro)])
+            cursor.execute(
+                f"DELETE FROM {tabla} WHERE {pk_col} = %s;",
+                [int(id_registro)],
+            )
         return
 
     sets: list[str] = []
     params: list[Any] = []
     for campo, valor in datos.items():
-        if campo in ("id_registro", "pk_col", "justificacion", "motivo"):
+        if campo in ("id_registro", "id", "pk_col", "justificacion", "motivo"):
             continue
         if campo in cols_validas and campo != pk_col:
             val_limpio = sanitize_text_input(str(valor).strip()) if isinstance(valor, str) else valor
@@ -303,7 +264,6 @@ def _ejecutar_cambio_autorizado(
     if sets:
         params.append(int(id_registro))
         cursor.execute(f"UPDATE {tabla} SET {', '.join(sets)} WHERE {pk_col} = %s;", params)
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
 
 def health_check(request):
@@ -1004,7 +964,9 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     permiso_requerido = "D" if request.method == "DELETE" else "U"
     role_perms = RBAC_MATRIX.get(role, {})
-    if permiso_requerido not in role_perms.get("inventario_bodega", set()) and permiso_requerido not in role_perms.get("finanzas_costos", set()):
+    if permiso_requerido not in role_perms.get("inventario_bodega", set()) and permiso_requerido not in role_perms.get(
+        "finanzas_costos", set()
+    ):
         return JsonResponse(
             {"error": f"Acceso denegado para rol '{role}' en módulo 'inventario_bodega' ({permiso_requerido})."},
             status=403,
@@ -1015,7 +977,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
     except json.JSONDecodeError:
         raw_data = {}
 
-    justificacion = sanitize_text_input(str(raw_data.get("justificacion", "")).strip())
+    justificacion = _extraer_justificacion(raw_data)
     if not justificacion or len(justificacion) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -1024,59 +986,6 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     cols_prov = _columnas_tabla_pg("proveedor")
     pk_col = "id_proveedor" if "id_proveedor" in cols_prov else "id"
-<<<<<<< HEAD
-    id_usr = _resolver_id_usuario_despacho(request) or 1
-
-    if request.method == "DELETE":
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
-        except json.JSONDecodeError:
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
-        justificacion = _extraer_justificacion(data)
-        if justificacion:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Proveedores",
-                accion="ELIMINAR",
-                motivo=justificacion,
-                id_registro=id_proveedor,
-                datos_propuestos={"id": id_proveedor, "activo": False},
-            )
-            return JsonResponse(
-                {
-                    "id_proveedor": id_proveedor,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Eliminación enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
-            )
-        data = {"activo": False}
-    else:
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "JSON inválido."}, status=400)
-
-    updates: list[str] = []
-    params: list[Any] = []
-    propuestos: dict[str, Any] = {}
-    limites = {"razon_social": 150, "rut": 12, "telefono": 9, "direccion": 200}
-    for campo, max_len in limites.items():
-        if campo in data and campo in cols_prov:
-            val_limpio = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
-            updates.append(f"{campo} = %s")
-            params.append(val_limpio)
-            propuestos[campo] = val_limpio
-
-    if "activo" in data and "activo" in cols_prov:
-        updates.append("activo = %s")
-        params.append(bool(data["activo"]))
-        propuestos["activo"] = bool(data["activo"])
-=======
     es_eliminar = request.method == "DELETE"
     accion_req = "ELIMINACION" if es_eliminar else "MODIFICACION"
     data: dict[str, Any] = {"activo": False} if es_eliminar else raw_data
@@ -1089,25 +998,14 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 
     if "activo" in data and "activo" in cols_prov:
         cambios_limpios["activo"] = bool(data["activo"])
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
     if correo_raw is not None:
         correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:100]
         if "correo_electronico" in cols_prov:
-<<<<<<< HEAD
-            updates.append("correo_electronico = %s")
-            params.append(correo_limpio)
-            propuestos["correo_electronico"] = correo_limpio
-        elif "correo" in cols_prov:
-            updates.append("correo = %s")
-            params.append(correo_limpio)
-            propuestos["correo"] = correo_limpio
-=======
             cambios_limpios["correo_electronico"] = correo_limpio
         elif "correo" in cols_prov:
             cambios_limpios["correo"] = correo_limpio
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     if role != "ADMIN_TI":
         return _encolar_autorizacion_supabase(
@@ -1124,35 +1022,10 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
     if not cambios_limpios:
         return JsonResponse({"id_proveedor": id_proveedor}, status=200)
 
-<<<<<<< HEAD
-    justificacion_upd = _extraer_justificacion(data)
-    if justificacion_upd:
-        id_aut = _crear_solicitud_autorizacion_bd(
-            id_usuario=id_usr,
-            modulo="Proveedores",
-            accion="MODIFICAR",
-            motivo=justificacion_upd,
-            id_registro=id_proveedor,
-            datos_propuestos={"id": id_proveedor, **propuestos},
-        )
-        return JsonResponse(
-            {
-                "id_proveedor": id_proveedor,
-                "id_autorizacion": id_aut,
-                "estado": "PENDIENTE",
-                "pendiente_autorizacion": True,
-                "mensaje": "Modificación enviada a Autorizaciones para aprobación.",
-            },
-            status=202,
-        )
-
-    params.append(id_proveedor)
-=======
     id_usr = _resolver_id_usuario_despacho(request) or 1
     updates = [f"{col} = %s" for col in cambios_limpios]
     params = list(cambios_limpios.values()) + [id_proveedor]
 
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
@@ -1388,7 +1261,7 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
     except json.JSONDecodeError:
         raw_data = {}
 
-    justificacion = sanitize_text_input(str(raw_data.get("justificacion", "")).strip())
+    justificacion = _extraer_justificacion(raw_data)
     if not justificacion or len(justificacion) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -1397,59 +1270,6 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
 
     cols_cli = _columnas_tabla_pg("cliente")
     pk_col = "id_cliente" if "id_cliente" in cols_cli else "id"
-<<<<<<< HEAD
-    id_usr = _resolver_id_usuario_despacho(request) or 1
-
-    if request.method == "DELETE":
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
-        except json.JSONDecodeError:
-            data = {}
-        if not isinstance(data, dict):
-            data = {}
-        justificacion = _extraer_justificacion(data)
-        if justificacion:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Clientes",
-                accion="ELIMINAR",
-                motivo=justificacion,
-                id_registro=id_cliente,
-                datos_propuestos={"id": id_cliente, "activo": False},
-            )
-            return JsonResponse(
-                {
-                    "id_cliente": id_cliente,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Eliminación enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
-            )
-        data = {"activo": False}
-    else:
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "JSON inválido."}, status=400)
-
-    updates: list[str] = []
-    params: list[Any] = []
-    propuestos: dict[str, Any] = {}
-
-    if "nombres" in data or "apellidos" in data:
-        if "nombres" in data and "nombres" in cols_cli:
-            val_nom = sanitize_text_input(str(data["nombres"] or "").strip())[:100]
-            updates.append("nombres = %s")
-            params.append(val_nom)
-            propuestos["nombres"] = val_nom
-        if "apellidos" in data and "apellidos" in cols_cli:
-            val_ape = sanitize_text_input(str(data["apellidos"] or "").strip())[:100]
-            updates.append("apellidos = %s")
-            params.append(val_ape)
-            propuestos["apellidos"] = val_ape
-=======
     es_eliminar = request.method == "DELETE"
     accion_req = "ELIMINACION" if es_eliminar else "MODIFICACION"
     data: dict[str, Any] = {"activo": False} if es_eliminar else raw_data
@@ -1460,76 +1280,30 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
             cambios_limpios["nombres"] = sanitize_text_input(str(data["nombres"] or "").strip())[:100]
         if "apellidos" in data and "apellidos" in cols_cli:
             cambios_limpios["apellidos"] = sanitize_text_input(str(data["apellidos"] or "").strip())[:100]
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
     else:
         nombre_full = data.get("nombre_razon_social", data.get("razon_social", data.get("nombre")))
         if nombre_full is not None:
             nombre_limpio = sanitize_text_input(str(nombre_full or "").strip())
             if "nombres" in cols_cli and "apellidos" in cols_cli:
-<<<<<<< HEAD
-                if " " in nombre_limpio:
-                    nom_p, ape_p = nombre_limpio.split(" ", 1)
-                else:
-                    nom_p, ape_p = nombre_limpio, "-"
-                nom_c = nom_p.strip()[:100]
-                ape_c = ape_p.strip()[:100]
-                updates.append("nombres = %s")
-                params.append(nom_c)
-                updates.append("apellidos = %s")
-                params.append(ape_c)
-                propuestos["nombres"] = nom_c
-                propuestos["apellidos"] = ape_c
-            elif "razon_social" in cols_cli:
-                updates.append("razon_social = %s")
-                params.append(nombre_limpio[:150])
-                propuestos["razon_social"] = nombre_limpio[:150]
-            elif "nombre" in cols_cli:
-                updates.append("nombre = %s")
-                params.append(nombre_limpio[:150])
-                propuestos["nombre"] = nombre_limpio[:150]
-=======
                 nom_p, ape_p = nombre_limpio.split(" ", 1) if " " in nombre_limpio else (nombre_limpio, "-")
                 cambios_limpios["nombres"] = nom_p.strip()[:100]
                 cambios_limpios["apellidos"] = ape_p.strip()[:100]
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     limites = {"rut": 12, "telefono": 9, "direccion": 200}
     for campo, max_len in limites.items():
         if campo in data and campo in cols_cli:
-<<<<<<< HEAD
-            val_c = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
-            updates.append(f"{campo} = %s")
-            params.append(val_c)
-            propuestos[campo] = val_c
-
-    if "activo" in data and "activo" in cols_cli:
-        updates.append("activo = %s")
-        params.append(bool(data["activo"]))
-        propuestos["activo"] = bool(data["activo"])
-=======
             cambios_limpios[campo] = sanitize_text_input(str(data[campo] or "").strip())[:max_len]
 
     if "activo" in data and "activo" in cols_cli:
         cambios_limpios["activo"] = bool(data["activo"])
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     correo_raw = data.get("correo_electronico", data.get("correo", data.get("email")))
     if correo_raw is not None:
         correo_limpio = sanitize_text_input(str(correo_raw or "").strip())[:100]
         if "correo_electronico" in cols_cli:
-<<<<<<< HEAD
-            updates.append("correo_electronico = %s")
-            params.append(correo_limpio)
-            propuestos["correo_electronico"] = correo_limpio
-        elif "correo" in cols_cli:
-            updates.append("correo = %s")
-            params.append(correo_limpio)
-            propuestos["correo"] = correo_limpio
-=======
             cambios_limpios["correo_electronico"] = correo_limpio
         elif "correo" in cols_cli:
             cambios_limpios["correo"] = correo_limpio
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     etiqueta = f"{cambios_limpios.get('nombres', '')} {cambios_limpios.get('apellidos', '')}".strip()
     if role != "ADMIN_TI":
@@ -1547,35 +1321,10 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
     if not cambios_limpios:
         return JsonResponse({"id_cliente": id_cliente}, status=200)
 
-<<<<<<< HEAD
-    justificacion_upd = _extraer_justificacion(data)
-    if justificacion_upd:
-        id_aut = _crear_solicitud_autorizacion_bd(
-            id_usuario=id_usr,
-            modulo="Clientes",
-            accion="MODIFICAR",
-            motivo=justificacion_upd,
-            id_registro=id_cliente,
-            datos_propuestos={"id": id_cliente, **propuestos},
-        )
-        return JsonResponse(
-            {
-                "id_cliente": id_cliente,
-                "id_autorizacion": id_aut,
-                "estado": "PENDIENTE",
-                "pendiente_autorizacion": True,
-                "mensaje": "Modificación enviada a Autorizaciones para aprobación.",
-            },
-            status=202,
-        )
-
-    params.append(id_cliente)
-=======
     id_usr = _resolver_id_usuario_despacho(request) or 1
     updates = [f"{col} = %s" for col in cambios_limpios]
     params = list(cambios_limpios.values()) + [id_cliente]
 
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
@@ -1952,11 +1701,7 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
 @csrf_exempt
 @require_rbac("autorizaciones", "R")
 def api_autorizaciones(request: Any) -> JsonResponse:
-<<<<<<< HEAD
-    """GET/POST /api/v1/autorizaciones/ -> consulta, crea o aprueba/rechaza autorizaciones."""
-=======
     """GET/POST /api/v1/autorizaciones/ -> lista o resuelve solicitudes de autorización."""
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1969,75 +1714,13 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             )
 
         estado_filtro = sanitize_text_input(request.GET.get("estado", "")).strip().lower()
+        q = sanitize_text_input(request.GET.get("q", "")).strip().lower()
         where_sql = ""
         params: list[Any] = []
         if estado_filtro in ("pendiente", "aprobada", "rechazada"):
-            where_sql = "WHERE a.estado = %s"
+            where_sql = "WHERE LOWER(a.estado) = %s"
             params.append(estado_filtro)
 
-<<<<<<< HEAD
-        for tabla in ("autorizacion", "solicitud_autorizacion"):
-            if not _columnas_tabla_pg(tabla):
-                continue
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute(f"SELECT * FROM {tabla} ORDER BY 1 DESC;")
-                    cols = [col[0] for col in cursor.description] if cursor.description else []
-                    for row in cursor.fetchall():
-                        rec = dict(zip(cols, row))
-                        id_val = rec.get("id_autorizacion") or rec.get("id")
-                        solicitante = (
-                            rec.get("solicitante")
-                            or rec.get("usuario")
-                            or rec.get("id_usuario")
-                            or "Sistema"
-                        )
-                        modulo_reg = (
-                            rec.get("modulo")
-                            or rec.get("registro")
-                            or rec.get("tabla")
-                            or "General"
-                        )
-                        accion = rec.get("accion") or rec.get("tipo_accion") or "MODIFICAR"
-                        motivo = (
-                            rec.get("motivo")
-                            or rec.get("justificacion")
-                            or rec.get("observacion")
-                            or ""
-                        )
-                        fecha_raw = rec.get("fecha_solicitud") or rec.get("fecha") or ""
-                        fecha_str = (
-                            fecha_raw.isoformat()
-                            if hasattr(fecha_raw, "isoformat")
-                            else str(fecha_raw or "")
-                        )
-                        estado_val = str(rec.get("estado") or "PENDIENTE").upper()
-                        item = {
-                            "id": id_val,
-                            "id_autorizacion": id_val,
-                            "solicitante": str(solicitante),
-                            "modulo": str(modulo_reg),
-                            "registro": str(modulo_reg),
-                            "accion": str(accion),
-                            "motivo": str(motivo),
-                            "justificacion": str(motivo),
-                            "fecha_solicitud": fecha_str,
-                            "fecha": fecha_str,
-                            "estado": estado_val,
-                            "datos_propuestos": rec.get("datos_propuestos"),
-                        }
-                        if estado_filtro and estado_filtro not in ("todos", "todos los estados"):
-                            if estado_filtro not in item["estado"].lower():
-                                continue
-                        if not q or any(
-                            q in str(item[campo]).lower()
-                            for campo in ("id", "solicitante", "modulo", "accion", "motivo", "estado")
-                        ):
-                            autorizaciones.append(item)
-                break
-            except Exception:
-                continue
-=======
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -2061,16 +1744,27 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     LEFT JOIN usuario u ON u.id_usuario = a.id_solicitante
                     {where_sql}
                     ORDER BY
-                        CASE WHEN a.estado = 'pendiente' THEN 0 ELSE 1 END,
+                        CASE WHEN LOWER(a.estado) = 'pendiente' THEN 0 ELSE 1 END,
                         a.id_autorizacion DESC;
                     """,
                     params,
                 )
                 filas = cursor.fetchall()
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
-            resultados = [
-                {
+            resultados = []
+            for r in filas:
+                datos_raw = r[9]
+                if isinstance(datos_raw, dict):
+                    datos_parsed = datos_raw
+                elif isinstance(datos_raw, str) and datos_raw.strip():
+                    try:
+                        datos_parsed = json.loads(datos_raw)
+                    except json.JSONDecodeError:
+                        datos_parsed = {}
+                else:
+                    datos_parsed = {}
+
+                item = {
                     "id_autorizacion": r[0],
                     "id": r[0],
                     "id_movimiento": r[1],
@@ -2082,14 +1776,18 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     "accion": r[6],
                     "motivo": r[7],
                     "justificacion": r[8],
-                    "datos_propuestos": r[9] if isinstance(r[9], dict) else json.loads(r[9] or "{}"),
+                    "datos_propuestos": datos_parsed,
                     "estado": r[10],
                     "ejecutada": bool(r[11]),
                     "fecha_solicitud": str(r[12]) if r[12] else None,
                     "fecha_resolucion": str(r[13]) if r[13] else None,
                 }
-                for r in filas
-            ]
+                if not q or any(
+                    q in str(item.get(c, "")).lower()
+                    for c in ("id", "solicitante", "tabla_afectada", "modulo", "accion", "motivo", "justificacion", "estado")
+                ):
+                    resultados.append(item)
+
             return JsonResponse({"autorizaciones": resultados, "total": len(resultados)}, status=200)
         except Exception as exc:
             return JsonResponse({"error": f"Error al listar autorizaciones: {exc}"}, status=500)
@@ -2107,179 +1805,6 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             return JsonResponse({"error": "JSON inválido."}, status=400)
 
         id_aut = data.get("id_autorizacion") or data.get("id")
-<<<<<<< HEAD
-        estado_solicitado = sanitize_text_input(
-            str(data.get("estado", "")).strip()
-        ).upper()
-        id_usr = _resolver_id_usuario_despacho(request) or 1
-        cols_aut = _columnas_tabla_pg("autorizacion")
-
-        # 1) Aprobar o rechazar una autorización existente
-        if id_aut is not None and estado_solicitado in ("APROBADA", "RECHAZADA"):
-            if not cols_aut:
-                return JsonResponse(
-                    {
-                        "mensaje": "Autorización actualizada correctamente.",
-                        "estado": estado_solicitado,
-                    },
-                    status=200,
-                )
-            pk_aut = "id_autorizacion" if "id_autorizacion" in cols_aut else "id"
-            try:
-                with transaction.atomic():
-                    with connection.cursor() as cursor:
-                        cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                        cursor.execute(
-                            f"SELECT * FROM autorizacion WHERE {pk_aut} = %s;",
-                            [int(id_aut)],
-                        )
-                        cols_r = [c[0] for c in cursor.description] if cursor.description else []
-                        fila = cursor.fetchone()
-                        if not fila:
-                            return JsonResponse({"error": "Autorización no encontrada."}, status=404)
-                        rec = dict(zip(cols_r, fila))
-
-                        sets_upd = ["estado = %s"]
-                        params_upd: list[Any] = [estado_solicitado]
-                        if "id_usuario_aprobador" in cols_aut:
-                            sets_upd.append("id_usuario_aprobador = %s")
-                            params_upd.append(id_usr)
-                        elif "aprobado_por" in cols_aut:
-                            sets_upd.append("aprobado_por = %s")
-                            params_upd.append(id_usr)
-                        params_upd.append(int(id_aut))
-
-                        cursor.execute(
-                            f"UPDATE autorizacion SET {', '.join(sets_upd)} WHERE {pk_aut} = %s;",
-                            params_upd,
-                        )
-
-                        if estado_solicitado == "APROBADA":
-                            tabla_obj = str(
-                                rec.get("tabla") or rec.get("modulo") or rec.get("registro") or ""
-                            ).strip().lower()
-                            accion_obj = str(rec.get("accion") or "").strip().upper()
-                            raw_datos = rec.get("datos_propuestos")
-                            datos_prop = (
-                                json.loads(raw_datos)
-                                if isinstance(raw_datos, str) and raw_datos.strip()
-                                else (raw_datos if isinstance(raw_datos, dict) else {})
-                            )
-                            id_reg = rec.get("id_registro") or datos_prop.get("id")
-
-                            mapa_tablas = {
-                                "articulo": ("articulo", "id_articulo"),
-                                "articulos": ("articulo", "id_articulo"),
-                                "inventario": ("articulo", "id_articulo"),
-                                "ver inventario": ("articulo", "id_articulo"),
-                                "cliente": ("cliente", "id_cliente"),
-                                "clientes": ("cliente", "id_cliente"),
-                                "proveedor": ("proveedor", "id_proveedor"),
-                                "proveedores": ("proveedor", "id_proveedor"),
-                                "categoria": ("categoria", "id_categoria"),
-                                "categorias": ("categoria", "id_categoria"),
-                                "categorías y bodegas": ("categoria", "id_categoria"),
-                                "obra": ("obra", "id_obra"),
-                                "obras": ("obra", "id_obra"),
-                                "gestión de obras": ("obra", "id_obra"),
-                                "gestion de obras": ("obra", "id_obra"),
-                                "usuario": ("usuario", "id_usuario"),
-                                "usuarios": ("usuario", "id_usuario"),
-                                "gestionar usuarios": ("usuario", "id_usuario"),
-                            }
-                            if tabla_obj in mapa_tablas and id_reg is not None:
-                                t_sql, pk_sql = mapa_tablas[tabla_obj]
-                                cols_destino = _columnas_tabla_pg(t_sql)
-                                if accion_obj in ("ELIMINAR", "DELETE"):
-                                    if "activo" in cols_destino:
-                                        cursor.execute(
-                                            f"UPDATE {t_sql} SET activo = FALSE WHERE {pk_sql} = %s;",
-                                            [int(id_reg)],
-                                        )
-                                    else:
-                                        cursor.execute(
-                                            f"DELETE FROM {t_sql} WHERE {pk_sql} = %s;",
-                                            [int(id_reg)],
-                                        )
-                                elif accion_obj in ("MODIFICAR", "EDITAR", "UPDATE") and datos_prop:
-                                    upd_cols = []
-                                    upd_vals = []
-                                    for k, v in datos_prop.items():
-                                        if k in cols_destino and k != pk_sql:
-                                            upd_cols.append(f"{k} = %s")
-                                            upd_vals.append(v)
-                                    if upd_cols:
-                                        upd_vals.append(int(id_reg))
-                                        cursor.execute(
-                                            f"UPDATE {t_sql} SET {', '.join(upd_cols)} WHERE {pk_sql} = %s;",
-                                            upd_vals,
-                                        )
-
-                return JsonResponse(
-                    {
-                        "id_autorizacion": int(id_aut),
-                        "estado": estado_solicitado,
-                        "mensaje": f"Autorización {estado_solicitado.lower()} correctamente.",
-                    },
-                    status=200,
-                )
-            except Exception as exc:
-                return JsonResponse(
-                    {"error": f"Error al resolver autorización: {exc}"}, status=500
-                )
-
-        # 2) Registrar nueva solicitud PENDIENTE
-        modulo = sanitize_text_input(
-            str(data.get("modulo") or data.get("registro") or data.get("tabla") or "General").strip()
-        )
-        accion = sanitize_text_input(
-            str(data.get("accion") or "MODIFICAR").strip()
-        ).upper()
-        motivo = _extraer_justificacion(data)
-        datos_propuestos = data.get("datos_propuestos") or data.get("datos") or {}
-        id_registro_raw = data.get("id_registro")
-        if id_registro_raw is None and isinstance(datos_propuestos, dict):
-            id_registro_raw = (
-                datos_propuestos.get("id_articulo")
-                or datos_propuestos.get("id_cliente")
-                or datos_propuestos.get("id_proveedor")
-                or datos_propuestos.get("id_categoria")
-                or datos_propuestos.get("id_obra")
-                or datos_propuestos.get("id_usuario")
-                or datos_propuestos.get("id")
-            )
-
-        if not motivo:
-            return JsonResponse(
-                {"error": "La justificación o motivo es obligatorio."}, status=400
-            )
-
-        id_reg_int = int(id_registro_raw) if str(id_registro_raw or "").isdigit() else None
-        try:
-            id_nueva_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo=modulo,
-                accion=accion,
-                motivo=motivo,
-                id_registro=id_reg_int,
-                datos_propuestos=datos_propuestos,
-            )
-        except Exception as exc:
-            return JsonResponse(
-                {"error": f"Error al guardar solicitud de autorización: {exc}"},
-                status=500,
-            )
-
-        return JsonResponse(
-            {
-                "id": id_nueva_aut,
-                "id_autorizacion": id_nueva_aut,
-                "estado": "PENDIENTE",
-                "mensaje": "Solicitud enviada a Autorizaciones correctamente.",
-            },
-            status=201,
-        )
-=======
         estado_nuevo = sanitize_text_input(
             str(data.get("estado", data.get("accion", ""))).strip()
         ).lower()
@@ -2317,9 +1842,12 @@ def api_autorizaciones(request: Any) -> JsonResponse:
 
                     ejecutada_flag = False
                     if estado_nuevo == "aprobada":
-                        datos_dict = (
-                            raw_datos if isinstance(raw_datos, dict) else json.loads(raw_datos or "{}")
-                        )
+                        if isinstance(raw_datos, dict):
+                            datos_dict = raw_datos
+                        elif isinstance(raw_datos, str) and raw_datos.strip():
+                            datos_dict = json.loads(raw_datos)
+                        else:
+                            datos_dict = {}
                         _ejecutar_cambio_autorizado(cursor, tabla_afectada, accion_aut, datos_dict)
                         ejecutada_flag = True
 
@@ -2346,7 +1874,6 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             )
         except Exception as exc:
             return JsonResponse({"error": f"Error al procesar autorización: {exc}"}, status=500)
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
@@ -2441,7 +1968,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     except json.JSONDecodeError:
         data = {}
 
-    justificacion = sanitize_text_input(str(data.get("justificacion", "")).strip())
+    justificacion = _extraer_justificacion(data)
     if not justificacion or len(justificacion) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -2464,32 +1991,6 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
                 datos_propuestos={"activo": False},
                 etiqueta_registro=f"Artículo #{id_articulo}",
             )
-        try:
-            data_del = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
-        except json.JSONDecodeError:
-            data_del = {}
-        if not isinstance(data_del, dict):
-            data_del = {}
-        justificacion_del = _extraer_justificacion(data_del)
-        if justificacion_del:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Inventario",
-                accion="ELIMINAR",
-                motivo=justificacion_del,
-                id_registro=id_articulo,
-                datos_propuestos={"id": id_articulo, "activo": False},
-            )
-            return JsonResponse(
-                {
-                    "id_articulo": id_articulo,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Eliminación de artículo enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
-            )
 
         try:
             with transaction.atomic():
@@ -2503,7 +2004,12 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
                     else:
                         cursor.execute(f"DELETE FROM articulo WHERE {pk_col} = %s;", [id_articulo])
             return JsonResponse(
-                {"id": id_articulo, "id_articulo": id_articulo, "eliminado": True, "mensaje": "Artículo eliminado en Supabase."},
+                {
+                    "id": id_articulo,
+                    "id_articulo": id_articulo,
+                    "eliminado": True,
+                    "mensaje": "Artículo eliminado en Supabase.",
+                },
                 status=200,
             )
         except Exception as exc:
@@ -2574,27 +2080,6 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     if not candidatos:
         return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
 
-<<<<<<< HEAD
-    justificacion_upd = _extraer_justificacion(data)
-    if justificacion_upd:
-        id_aut = _crear_solicitud_autorizacion_bd(
-            id_usuario=id_usr,
-            modulo="Inventario",
-            accion="MODIFICAR",
-            motivo=justificacion_upd,
-            id_registro=id_articulo,
-            datos_propuestos={"id": id_articulo, **candidatos},
-        )
-        return JsonResponse(
-            {
-                "id_articulo": id_articulo,
-                "id_autorizacion": id_aut,
-                "estado": "PENDIENTE",
-                "pendiente_autorizacion": True,
-                "mensaje": "Modificación de artículo enviada a Autorizaciones para aprobación.",
-            },
-            status=202,
-=======
     if role != "ADMIN_TI":
         return _encolar_autorizacion_supabase(
             request=request,
@@ -2605,7 +2090,6 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
             justificacion=justificacion,
             datos_propuestos=candidatos,
             etiqueta_registro=candidatos.get("nombre", f"Artículo #{id_articulo}"),
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
         )
 
     set_clauses = [f"{col} = %s" for col in candidatos]
@@ -2655,26 +2139,13 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     except json.JSONDecodeError:
         data = {}
 
-    justificacion = sanitize_text_input(str(data.get("justificacion", "")).strip())
+    justificacion = _extraer_justificacion(data)
     if not justificacion or len(justificacion) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
             status=400,
         )
 
-<<<<<<< HEAD
-        sets: list[str] = []
-        params: list[Any] = []
-        propuestos: dict[str, Any] = {}
-        if nombre:
-            sets.append("nombre = %s")
-            params.append(nombre[:200])
-            propuestos["nombre"] = nombre[:200]
-        if isinstance(activo, bool):
-            sets.append("activo = %s")
-            params.append(activo)
-            propuestos["activo"] = activo
-=======
     es_eliminar = request.method == "DELETE"
     accion_req = "ELIMINACION" if es_eliminar else "MODIFICACION"
     cambios_limpios: dict[str, Any] = {}
@@ -2687,7 +2158,6 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
             cambios_limpios["nombre"] = nombre[:100]
         if isinstance(data.get("activo"), bool):
             cambios_limpios["activo"] = data["activo"]
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     if role != "ADMIN_TI":
         return _encolar_autorizacion_supabase(
@@ -2701,51 +2171,8 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
             etiqueta_registro=cambios_limpios.get("nombre", f"ID #{id_categoria}"),
         )
 
-<<<<<<< HEAD
-        justificacion_upd = _extraer_justificacion(data)
-        if justificacion_upd:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Categorías y Bodegas",
-                accion="MODIFICAR",
-                motivo=justificacion_upd,
-                id_registro=id_categoria,
-                datos_propuestos={"id": id_categoria, **propuestos},
-            )
-            return JsonResponse(
-                {
-                    "id_categoria": id_categoria,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Modificación de categoría enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
-            )
-
-        params.append(id_categoria)
-        try:
-            with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                    cursor.execute(
-                        f"""
-                        UPDATE categoria
-                        SET {", ".join(sets)}
-                        WHERE id_categoria = %s
-                        RETURNING id_categoria, nombre, activo;
-                        """,
-                        params,
-                    )
-                    row = cursor.fetchone()
-                    if not row:
-                        return JsonResponse({"error": "Categoría no encontrada."}, status=404)
-        except Exception as exc:
-            return JsonResponse({"error": f"Error al actualizar categoría: {exc}"}, status=400)
-=======
     if not cambios_limpios:
         return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
     id_usr = _resolver_id_usuario_despacho(request) or 1
     sets = [f"{col} = %s" for col in cambios_limpios]
@@ -2776,57 +2203,6 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar categoría: {exc}"}, status=500)
 
-<<<<<<< HEAD
-    if request.method == "DELETE":
-        if "D" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
-            return JsonResponse({"error": "Acceso denegado (D)."}, status=403)
-        try:
-            data_del = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
-        except json.JSONDecodeError:
-            data_del = {}
-        if not isinstance(data_del, dict):
-            data_del = {}
-        justificacion_del = _extraer_justificacion(data_del)
-        if justificacion_del:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Categorías y Bodegas",
-                accion="ELIMINAR",
-                motivo=justificacion_del,
-                id_registro=id_categoria,
-                datos_propuestos={"id": id_categoria, "activo": False},
-            )
-            return JsonResponse(
-                {
-                    "id_categoria": id_categoria,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Eliminación de categoría enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
-            )
-
-        try:
-            with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                    cursor.execute(
-                        """
-                        UPDATE categoria
-                        SET activo = FALSE
-                        WHERE id_categoria = %s
-                        RETURNING id_categoria, nombre, activo;
-                        """,
-                        [id_categoria],
-                    )
-                    row = cursor.fetchone()
-                    if not row:
-                        return JsonResponse({"error": "Categoría no encontrada."}, status=404)
-        except Exception as exc:
-            return JsonResponse({"error": f"Error al desactivar categoría: {exc}"}, status=400)
-=======
->>>>>>> b220b8abf1d0db4fef0d73e0f780e218f8f43517
 
 @csrf_exempt
 def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
@@ -2847,7 +2223,7 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
     except json.JSONDecodeError:
         data = {}
 
-    justificacion = sanitize_text_input(str(data.get("justificacion", "")).strip())
+    justificacion = _extraer_justificacion(data)
     if not justificacion or len(justificacion) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -3500,6 +2876,7 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
 
+    role = getattr(request, "jwt_role", None)
     cols_obra = _columnas_tabla_pg("obra")
     pk_col = "id_obra" if "id_obra" in cols_obra else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
@@ -3529,24 +2906,16 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
         return JsonResponse({"id_obra": id_obra}, status=200)
 
     justificacion_upd = _extraer_justificacion(data)
-    if justificacion_upd:
-        id_aut = _crear_solicitud_autorizacion_bd(
-            id_usuario=id_usr,
-            modulo="Gestión de Obras",
-            accion="MODIFICAR",
-            motivo=justificacion_upd,
+    if justificacion_upd and role != "ADMIN_TI":
+        return _encolar_autorizacion_supabase(
+            request=request,
+            tabla_afectada="obra",
+            pk_col=pk_col,
             id_registro=id_obra,
-            datos_propuestos={"id": id_obra, **propuestos},
-        )
-        return JsonResponse(
-            {
-                "id_obra": id_obra,
-                "id_autorizacion": id_aut,
-                "estado": "PENDIENTE",
-                "pendiente_autorizacion": True,
-                "mensaje": "Modificación de obra enviada a Autorizaciones para aprobación.",
-            },
-            status=202,
+            accion="MODIFICACION",
+            justificacion=justificacion_upd,
+            datos_propuestos=propuestos,
+            etiqueta_registro=str(propuestos.get("nombre") or f"Obra #{id_obra}"),
         )
 
     params.append(id_obra)
@@ -3963,24 +3332,16 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
                     status=403,
                 )
 
-            if justificacion_any:
-                id_aut = _crear_solicitud_autorizacion_bd(
-                    id_usuario=id_usr,
-                    modulo="Gestionar Usuarios",
-                    accion="ELIMINAR",
-                    motivo=justificacion_any,
+            if justificacion_any and role != "ADMIN_TI":
+                return _encolar_autorizacion_supabase(
+                    request=request,
+                    tabla_afectada="usuario",
+                    pk_col="id_usuario",
                     id_registro=id_usuario,
-                    datos_propuestos={"id": id_usuario, "activo": False},
-                )
-                return JsonResponse(
-                    {
-                        "id_usuario": id_usuario,
-                        "id_autorizacion": id_aut,
-                        "estado": "PENDIENTE",
-                        "pendiente_autorizacion": True,
-                        "mensaje": "Eliminación de usuario enviada a Autorizaciones para aprobación.",
-                    },
-                    status=202,
+                    accion="ELIMINACION",
+                    justificacion=justificacion_any,
+                    datos_propuestos={"activo": False},
+                    etiqueta_registro=f"Usuario #{id_usuario}",
                 )
 
             try:
@@ -4065,27 +3426,19 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         if "rol" in data or "role" in data:
             rol_nombre = sanitize_text_input(str(data.get("rol", data.get("role", ""))).strip()).upper()
 
-        if justificacion_any:
-            datos_aut = {"id": id_usuario, **propuestos_usr}
+        if justificacion_any and role != "ADMIN_TI":
+            datos_aut = {**propuestos_usr}
             if rol_nombre:
                 datos_aut["rol"] = rol_nombre
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Gestionar Usuarios",
-                accion="MODIFICAR",
-                motivo=justificacion_any,
+            return _encolar_autorizacion_supabase(
+                request=request,
+                tabla_afectada="usuario",
+                pk_col="id_usuario",
                 id_registro=id_usuario,
+                accion="MODIFICACION",
+                justificacion=justificacion_any,
                 datos_propuestos=datos_aut,
-            )
-            return JsonResponse(
-                {
-                    "id_usuario": id_usuario,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Modificación de usuario enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
+                etiqueta_registro=propuestos_usr.get("usuario", f"Usuario #{id_usuario}"),
             )
 
         try:
@@ -4133,24 +3486,16 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         if not isinstance(data_del, dict):
             data_del = {}
         justificacion_del = _extraer_justificacion(data_del)
-        if justificacion_del:
-            id_aut = _crear_solicitud_autorizacion_bd(
-                id_usuario=id_usr,
-                modulo="Gestionar Usuarios",
-                accion="ELIMINAR",
-                motivo=justificacion_del,
+        if justificacion_del and role != "ADMIN_TI":
+            return _encolar_autorizacion_supabase(
+                request=request,
+                tabla_afectada="usuario",
+                pk_col="id_usuario",
                 id_registro=id_usuario,
-                datos_propuestos={"id": id_usuario, "activo": False},
-            )
-            return JsonResponse(
-                {
-                    "id_usuario": id_usuario,
-                    "id_autorizacion": id_aut,
-                    "estado": "PENDIENTE",
-                    "pendiente_autorizacion": True,
-                    "mensaje": "Eliminación de usuario enviada a Autorizaciones para aprobación.",
-                },
-                status=202,
+                accion="ELIMINACION",
+                justificacion=justificacion_del,
+                datos_propuestos={"activo": False},
+                etiqueta_registro=f"Usuario #{id_usuario}",
             )
 
         try:
