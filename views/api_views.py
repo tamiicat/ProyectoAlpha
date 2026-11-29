@@ -2151,56 +2151,70 @@ def api_cardex(request: Any) -> JsonResponse:
 
 
 @csrf_exempt
-@require_rbac("obras_mantencion", "R")
-def api_solicitudes(request: Any) -> JsonResponse:
-    """GET/POST /api/v1/solicitudes/ -> lista o registra solicitudes en 'solicitud_articulo'."""
-    if request.method == "GET":
-        solicitudes = listar_solicitudes_sql()
+def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
+    """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
+    from django.db import transaction
+
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method not in ("PATCH", "PUT"):
+        return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    role_perms = RBAC_MATRIX.get(role, {})
+    puede_actualizar = (
+        "U" in role_perms.get("obras_mantencion", set())
+        or "U" in role_perms.get("autorizaciones", set())
+    )
+    if not puede_actualizar:
         return JsonResponse(
-            {"solicitudes": solicitudes, "total": len(solicitudes)}, status=200
+            {"error": f"Acceso denegado para rol '{role}' en módulo 'obras_mantencion' (U)."},
+            status=403,
         )
 
-    if request.method == "POST":
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "JSON inválido."}, status=400)
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "JSON inválido."}, status=400)
 
-        sku = sanitize_text_input(
-            str(data.get("sku", data.get("id_articulo", ""))).strip()
+    nuevo_estado = sanitize_text_input(str(data.get("estado", "")).strip()).upper()
+    if nuevo_estado not in ("APROBADA", "RECHAZADA", "PENDIENTE"):
+        return JsonResponse(
+            {"error": "Estado inválido. Use APROBADA, RECHAZADA o PENDIENTE."},
+            status=400,
         )
-        observacion = sanitize_text_input(
-            str(data.get("observacion", data.get("comentarios", ""))).strip()
+
+    cols_sol = _columnas_tabla_pg("solicitud_articulo")
+    pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
+    id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+                if "estado" in cols_sol:
+                    cursor.execute(
+                        f"UPDATE solicitud_articulo SET estado = %s WHERE {pk_col} = %s;",
+                        [nuevo_estado, id_solicitud],
+                    )
+                    if cursor.rowcount == 0:
+                        return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
+    except Exception as exc:
+        return JsonResponse(
+            {"error": f"Error PostgreSQL al actualizar solicitud: {exc}"},
+            status=500,
         )
-        id_obra_raw = data.get("id_obra")
-        id_obra = None
-        if id_obra_raw is not None:
-            try:
-                id_obra = int(id_obra_raw)
-            except (TypeError, ValueError):
-                return JsonResponse({"error": "id_obra debe ser entero."}, status=400)
 
-        try:
-            cantidad = int(data.get("cantidad", 1))
-        except (TypeError, ValueError):
-            return JsonResponse({"error": "cantidad debe ser entero."}, status=400)
-
-        if not sku or cantidad <= 0:
-            return JsonResponse(
-                {"error": "Datos de solicitud inválidos."}, status=400
-            )
-
-        resultado = crear_solicitud_sql(
-            sku_o_id=sku,
-            cantidad=cantidad,
-            observacion=observacion,
-            id_obra=id_obra,
-        )
-        status_code = resultado.pop("status", 201)
-        return JsonResponse(resultado, status=status_code)
-
-    return JsonResponse({"error": "Método no permitido."}, status=405)
-
+    return JsonResponse(
+        {
+            "id": id_solicitud,
+            "id_solicitud": id_solicitud,
+            "estado": nuevo_estado,
+            "mensaje": f"Solicitud {nuevo_estado.lower()} correctamente.",
+        },
+        status=200,
+    )
 
 @csrf_exempt
 @require_rbac("obras_mantencion", "R")

@@ -29,6 +29,7 @@ from views.api_views import (
     api_proveedor_detalle,
     api_reporte_financiero,
     api_sincronizar_offline,
+    api_solicitud_detalle,
     api_solicitudes,
     api_ubicaciones,
     api_usuario_detalle,
@@ -81,4 +82,5 @@ urlpatterns = [
     path("api/v1/usuarios/", api_usuarios, name="api_usuarios"),
     path("api/v1/cardex/", api_cardex, name="api_cardex"),
     path("api/v1/solicitudes/", api_solicitudes, name="api_solicitudes"),
+    path("api/v1/solicitudes/<int:id_solicitud>/", api_solicitud_detalle, name="api_solicitud_detalle"),
 ]
