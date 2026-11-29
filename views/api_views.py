@@ -2149,7 +2149,6 @@ def api_cardex(request: Any) -> JsonResponse:
     movimientos = listar_movimientos_cardex()
     return JsonResponse({"movimientos": movimientos, "total": len(movimientos)}, status=200)
 
-
 @csrf_exempt
 def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
@@ -2185,21 +2184,60 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
             status=400,
         )
 
+    obs_raw = (
+        data.get("observacion")
+        or data.get("observaciones")
+        or data.get("comentarios")
+        or data.get("motivo")
+        or ""
+    )
+    observacion = sanitize_text_input(str(obs_raw).strip())
+
     cols_sol = _columnas_tabla_pg("solicitud_articulo")
     pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
+
+    col_estado = None
+    for candidata_estado in ("estado", "estado_solicitud", "estado_aprobacion"):
+        if candidata_estado in cols_sol:
+            col_estado = candidata_estado
+            break
+
+    sets: list[str] = []
+    params: list[Any] = []
+
+    if col_estado:
+        sets.append(f"{col_estado} = %s")
+        params.append(nuevo_estado)
+
+    if observacion:
+        for col_obs in ("observacion", "observaciones", "comentarios", "motivo_rechazo", "observacion_supervisor"):
+            if col_obs in cols_sol:
+                sets.append(f"{col_obs} = %s")
+                params.append(observacion)
+                break
+
+    if not sets:
+        return JsonResponse(
+            {
+                "error": "La tabla solicitud_articulo no tiene columnas 'estado' ni de observación esperadas.",
+                "columnas_detectadas": sorted(cols_sol),
+            },
+            status=400,
+        )
+
+    params.append(id_solicitud)
 
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                if "estado" in cols_sol:
-                    cursor.execute(
-                        f"UPDATE solicitud_articulo SET estado = %s WHERE {pk_col} = %s;",
-                        [nuevo_estado, id_solicitud],
-                    )
-                    if cursor.rowcount == 0:
-                        return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
+                cursor.execute(
+                    f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
+                    params,
+                )
+                if cursor.rowcount == 0:
+                    return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
     except Exception as exc:
         return JsonResponse(
             {"error": f"Error PostgreSQL al actualizar solicitud: {exc}"},
@@ -2211,6 +2249,8 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
             "id": id_solicitud,
             "id_solicitud": id_solicitud,
             "estado": nuevo_estado,
+            "observacion": observacion,
+            "columna_estado_bd": col_estado,
             "mensaje": f"Solicitud {nuevo_estado.lower()} correctamente.",
         },
         status=200,
@@ -2383,7 +2423,94 @@ def api_obras(request: Any) -> JsonResponse:
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
 
+@csrf_exempt
+def api_solicitudes(request: Any) -> JsonResponse:
+    """GET/POST /api/v1/solicitudes/ -> lista o crea solicitudes de artículos."""
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
+    role_perms = RBAC_MATRIX.get(role, {})
+
+    if request.method == "GET":
+        puede_leer = (
+            "R" in role_perms.get("obras_mantencion", set())
+            or "R" in role_perms.get("autorizaciones", set())
+            or "R" in role_perms.get("inventario_bodega", set())
+        )
+        if not puede_leer:
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en solicitudes (R)."},
+                status=403,
+            )
+
+        try:
+            solicitudes = listar_solicitudes_sql()
+            if not isinstance(solicitudes, list):
+                solicitudes = []
+            return JsonResponse(
+                {"solicitudes": solicitudes, "total": len(solicitudes)},
+                status=200,
+            )
+        except Exception:
+            solicitudes_bd: list[dict[str, Any]] = []
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT * FROM solicitud_articulo ORDER BY 1 DESC;")
+                    cols = [c[0] for c in cursor.description] if cursor.description else []
+                    for row in cursor.fetchall():
+                        rec = dict(zip(cols, row))
+                        sid = rec.get("id_solicitud") or rec.get("id")
+                        solicitudes_bd.append(
+                            {
+                                "id": sid,
+                                "id_solicitud": sid,
+                                **rec,
+                            }
+                        )
+            except Exception as exc:
+                return JsonResponse(
+                    {"error": f"Error al consultar solicitudes: {exc}"},
+                    status=500,
+                )
+            return JsonResponse(
+                {"solicitudes": solicitudes_bd, "total": len(solicitudes_bd)},
+                status=200,
+            )
+
+    if request.method == "POST":
+        puede_crear = (
+            "C" in role_perms.get("obras_mantencion", set())
+            or "C" in role_perms.get("autorizaciones", set())
+            or "C" in role_perms.get("inventario_bodega", set())
+        )
+        if not puede_crear:
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en solicitudes (C)."},
+                status=403,
+            )
+
+        try:
+            data = json.loads(request.body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "JSON inválido."}, status=400)
+
+        id_usr = _resolver_id_usuario_despacho(request) or 1
+        try:
+            creada = crear_solicitud_sql(data, id_usr)
+            if isinstance(creada, dict) and creada.get("error"):
+                return JsonResponse(
+                    {"error": creada["error"]},
+                    status=int(creada.get("status", 400)),
+                )
+            return JsonResponse({"solicitud": creada}, status=201)
+        except Exception as exc:
+            return JsonResponse(
+                {"error": f"Error al crear solicitud: {exc}"},
+                status=500,
+            )
+
+    return JsonResponse({"error": "Método no permitido."}, status=405)
 
 @csrf_exempt
 @require_rbac("obras_mantencion", "U")
@@ -2428,7 +2555,6 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
         return JsonResponse({"id_obra": id_obra, "actualizado": True}, status=200)
     except Exception as exc:
         return JsonResponse({"error": f"Error PostgreSQL al actualizar obra: {exc}"}, status=500)
-
 
 @csrf_exempt
 @require_rbac("obras_mantencion", "C")
