@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import { ModalJustificacionObraStyle } from "../components/ModalJustificacionObraStyle";
+import { ModalJustificacionObraStyle } from "../../components/ModalJustificacionObraStyle";
 
 export default function GestionClientes() {
     const navigate = useNavigate();
