@@ -23,7 +23,7 @@ RBAC_MATRIX: Dict[str, Dict[str, Set[str]]] = {
         "autorizaciones": {"C", "R", "U"},
     },
     "BODEGUERO": {
-        "inventario_bodega": {"C", "R", "U"},
+        "inventario_bodega": {"C", "R", "U", "D"},
         "obras_mantencion": {"R"},
         "finanzas_costos": set(),
         "usuarios_roles": set(),
