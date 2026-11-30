@@ -1944,7 +1944,6 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
         {"mensaje": "Sincronización batch completada.", "resumen": resumen}, status=207
     )
 
-
 @csrf_exempt
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina con justificación."""
@@ -1979,7 +1978,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     id_usr = _resolver_id_usuario_despacho(request) or 1
 
     if request.method == "DELETE":
-        if role != "ADMIN_TI":
+        if justificacion:
             return _encolar_autorizacion_supabase(
                 request=request,
                 tabla_afectada="articulo",
@@ -2079,7 +2078,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     if not candidatos:
         return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
 
-    if role != "ADMIN_TI":
+    if justificacion:
         return _encolar_autorizacion_supabase(
             request=request,
             tabla_afectada="articulo",
