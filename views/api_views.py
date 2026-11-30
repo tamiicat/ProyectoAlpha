@@ -2421,9 +2421,62 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
             {"error": f"Error PostgreSQL al actualizar ubicación: {exc}"}, status=500
         )
 
+def _resolver_id_rol_pg(cursor: Any, rol_valor: Any, id_rol_raw: Any = None) -> int | None:
+    """Resuelve id_rol en Supabase a partir de id_rol numérico o código/nombre de rol."""
+    if id_rol_raw not in (None, ""):
+        try:
+            id_int = int(id_rol_raw)
+            cursor.execute("SELECT id_rol FROM rol WHERE id_rol = %s LIMIT 1;", [id_int])
+            row = cursor.fetchone()
+            if row and row[0] is not None:
+                return int(row[0])
+        except (TypeError, ValueError):
+            pass
 
+    if rol_valor in (None, ""):
+        return None
 
+    try:
+        id_int = int(str(rol_valor).strip())
+        cursor.execute("SELECT id_rol FROM rol WHERE id_rol = %s LIMIT 1;", [id_int])
+        row = cursor.fetchone()
+        if row and row[0] is not None:
+            return int(row[0])
+    except (TypeError, ValueError):
+        pass
 
+    txt = sanitize_text_input(str(rol_valor).strip()).upper()
+    if not txt:
+        return None
+
+    cursor.execute(
+        "SELECT id_rol FROM rol WHERE UPPER(TRIM(nombre)) = %s LIMIT 1;",
+        [txt],
+    )
+    row = cursor.fetchone()
+    if row and row[0] is not None:
+        return int(row[0])
+
+    alias_por_id = {
+        "ADMIN": 1,
+        "ADMIN_TI": 1,
+        "ADMINISTRADOR": 1,
+        "FINANZAS": 2,
+        "BODEGUERO": 3,
+        "TECNICO": 4,
+        "TÉCNICO": 4,
+        "SUPERVISOR": 5,
+        "SUPERVISOR_OBRAS": 5,
+        "SUPERVISOR DE OBRAS": 5,
+    }
+    if txt in alias_por_id:
+        return alias_por_id[txt]
+
+    for clave, id_fallback in alias_por_id.items():
+        if clave in txt:
+            return id_fallback
+
+    return None
 
 @csrf_exempt
 def api_usuarios(request: Any) -> JsonResponse:
@@ -2454,10 +2507,10 @@ def api_usuarios(request: Any) -> JsonResponse:
                 cursor.execute(
                     """
                     SELECT u.id_usuario, u.nombres, u.apellidos, u.rut,
-                           u.correo_electronico, u.telefono, u.usuario, u.activo, r.nombre
+                           u.correo_electronico, u.telefono, u.usuario, u.activo,
+                           u.id_rol, r.nombre
                     FROM usuario u
                     LEFT JOIN rol r ON r.id_rol = u.id_rol
-                    WHERE u.activo = TRUE
                     ORDER BY u.id_usuario ASC;
                     """
                 )
@@ -2475,7 +2528,8 @@ def api_usuarios(request: Any) -> JsonResponse:
                             "username": r[6],
                             "usuario": r[6],
                             "activo": r[7],
-                            "rol": r[8] or role,
+                            "id_rol": r[8],
+                            "rol": r[9] or role,
                         }
                     )
         except Exception:
@@ -2487,36 +2541,11 @@ def api_usuarios(request: Any) -> JsonResponse:
             )
 
         usuarios_fallback = [
-            {
-                "id": "usr_adm_01",
-                "email": "admin@fyag.cl",
-                "rol": "ADMIN_TI",
-                "activo": True,
-            },
-            {
-                "id": "usr_bod_01",
-                "email": "bodeguero@fyag.cl",
-                "rol": "BODEGUERO",
-                "activo": True,
-            },
-            {
-                "id": "usr_tec_01",
-                "email": "tecnico@fyag.cl",
-                "rol": "TECNICO",
-                "activo": True,
-            },
-            {
-                "id": "usr_fin_01",
-                "email": "finanzas@fyag.cl",
-                "rol": "FINANZAS",
-                "activo": True,
-            },
-            {
-                "id": "usr_sup_02",
-                "email": "supervisor@fyag.cl",
-                "rol": "SUPERVISOR_OBRAS",
-                "activo": True,
-            },
+            {"id": "usr_adm_01", "id_rol": 1, "email": "admin@fyag.cl", "rol": "ADMIN_TI", "activo": True},
+            {"id": "usr_fin_01", "id_rol": 2, "email": "finanzas@fyag.cl", "rol": "FINANZAS", "activo": True},
+            {"id": "usr_bod_01", "id_rol": 3, "email": "bodeguero@fyag.cl", "rol": "BODEGUERO", "activo": True},
+            {"id": "usr_tec_01", "id_rol": 4, "email": "tecnico@fyag.cl", "rol": "TECNICO", "activo": True},
+            {"id": "usr_sup_02", "id_rol": 5, "email": "supervisor@fyag.cl", "rol": "SUPERVISOR_OBRAS", "activo": True},
         ]
         return JsonResponse(
             {"usuarios": usuarios_fallback, "total": len(usuarios_fallback)}, status=200
@@ -2552,8 +2581,9 @@ def api_usuarios(request: Any) -> JsonResponse:
             str(data.get("username", data.get("usuario", ""))).strip()
         )
         rol_asignado = sanitize_text_input(
-            str(data.get("rol", data.get("role", "TECNICO"))).strip()
+            str(data.get("rol", data.get("role", ""))).strip()
         ).upper()
+        id_rol_raw = data.get("id_rol")
         password_hash = str(data.get("password_hash", "")).strip() or "pendiente_hash"
 
         if not email or not nombres:
@@ -2562,14 +2592,15 @@ def api_usuarios(request: Any) -> JsonResponse:
             )
 
         id_usuario_bd = None
+        id_rol = 1
+        nombre_rol_bd = rol_asignado or "ADMIN_TI"
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id_rol FROM rol WHERE UPPER(nombre) = %s AND activo = TRUE LIMIT 1;",
-                    [rol_asignado],
-                )
-                row_rol = cursor.fetchone()
-                id_rol = int(row_rol[0]) if row_rol and row_rol[0] is not None else 1
+                id_rol = _resolver_id_rol_pg(cursor, rol_asignado, id_rol_raw) or 1
+                cursor.execute("SELECT nombre FROM rol WHERE id_rol = %s LIMIT 1;", [id_rol])
+                row_nom_rol = cursor.fetchone()
+                if row_nom_rol and row_nom_rol[0]:
+                    nombre_rol_bd = str(row_nom_rol[0])
 
                 cursor.execute(
                     """
@@ -2601,6 +2632,7 @@ def api_usuarios(request: Any) -> JsonResponse:
         nuevo_usuario = {
             "id": id_usuario_bd,
             "id_usuario": id_usuario_bd,
+            "id_rol": id_rol,
             "nombres": nombres,
             "apellidos": apellidos,
             "rut": rut,
@@ -2609,7 +2641,7 @@ def api_usuarios(request: Any) -> JsonResponse:
             "correo_electronico": email,
             "username": username or email,
             "usuario": username or email,
-            "rol": rol_asignado,
+            "rol": nombre_rol_bd,
             "activo": True,
         }
         return JsonResponse(
@@ -3552,7 +3584,7 @@ def api_despachos(request: Any) -> JsonResponse:
 
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> encola autorización si hay justificación o no es ADMIN_TI."""
+    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza/desactiva o encola autorización."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -3591,6 +3623,7 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
                 "usuario",
                 "rol",
                 "role",
+                "id_rol",
             )
         )
     )
@@ -3610,7 +3643,7 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         )
 
     if es_eliminacion:
-        if justificacion or role != "ADMIN_TI":
+        if role != "ADMIN_TI":
             if not justificacion or len(justificacion) < 5:
                 return JsonResponse(
                     {
@@ -3643,14 +3676,14 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
                     if cursor.fetchone() is None:
                         return JsonResponse({"error": "Usuario no encontrado."}, status=404)
                     cursor.execute(
-                        "DELETE FROM usuario WHERE id_usuario = %s;",
+                        "UPDATE usuario SET activo = FALSE WHERE id_usuario = %s;",
                         [id_usuario],
                     )
         except Exception as exc:
-            return JsonResponse({"error": f"Error al eliminar usuario: {exc}"}, status=500)
+            return JsonResponse({"error": f"Error al desactivar usuario: {exc}"}, status=500)
 
         return JsonResponse(
-            {"id_usuario": id_usuario, "eliminado": True, "mensaje": "Usuario eliminado."},
+            {"id_usuario": id_usuario, "eliminado": True, "mensaje": "Usuario desactivado correctamente."},
             status=200,
         )
 
@@ -3704,11 +3737,16 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         valores_sql.append(bool(data.get("activo")))
         propuestos_usr["activo"] = bool(data.get("activo"))
 
-    rol_nombre = None
-    if "rol" in data or "role" in data:
-        rol_nombre = sanitize_text_input(str(data.get("rol", data.get("role", ""))).strip()).upper()
+    rol_nombre = data.get("rol", data.get("role"))
+    id_rol_raw = data.get("id_rol")
+    id_rol_resuelto = None
+    if rol_nombre not in (None, "") or id_rol_raw not in (None, ""):
+        with connection.cursor() as cursor:
+            id_rol_resuelto = _resolver_id_rol_pg(cursor, rol_nombre, id_rol_raw)
+        if id_rol_resuelto is not None:
+            propuestos_usr["id_rol"] = id_rol_resuelto
 
-    if justificacion or role != "ADMIN_TI":
+    if role != "ADMIN_TI":
         if not justificacion or len(justificacion) < 5:
             return JsonResponse(
                 {
@@ -3719,9 +3757,6 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
                 },
                 status=400,
             )
-        datos_aut = {**propuestos_usr}
-        if rol_nombre:
-            datos_aut["rol"] = rol_nombre
         return _encolar_autorizacion_supabase(
             request=request,
             tabla_afectada="usuario",
@@ -3729,7 +3764,7 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
             id_registro=id_usuario,
             accion="MODIFICACION",
             justificacion=justificacion,
-            datos_propuestos=datos_aut,
+            datos_propuestos=propuestos_usr,
             etiqueta_registro=propuestos_usr.get("usuario", f"Usuario #{id_usuario}"),
         )
 
@@ -3738,15 +3773,9 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
 
-                if rol_nombre:
-                    cursor.execute(
-                        "SELECT id_rol FROM rol WHERE UPPER(nombre) = %s AND activo = TRUE LIMIT 1;",
-                        [rol_nombre],
-                    )
-                    row_rol = cursor.fetchone()
-                    if row_rol and row_rol[0] is not None:
-                        campos_sql.append("id_rol = %s")
-                        valores_sql.append(int(row_rol[0]))
+                if id_rol_resuelto is not None:
+                    campos_sql.append("id_rol = %s")
+                    valores_sql.append(int(id_rol_resuelto))
 
                 if campos_sql:
                     valores_sql.append(id_usuario)
@@ -3760,9 +3789,14 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         return JsonResponse({"error": f"Error al actualizar usuario: {exc}"}, status=500)
 
     return JsonResponse(
-        {"id_usuario": id_usuario, "mensaje": "Usuario actualizado correctamente."},
+        {
+            "id_usuario": id_usuario,
+            "id_rol": id_rol_resuelto,
+            "mensaje": "Usuario actualizado correctamente.",
+        },
         status=200,
     )
+
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "U")
