@@ -3108,7 +3108,49 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
 @csrf_exempt
 @require_rbac("obras_mantencion", "C")
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
-    """POST /api/v1/obras/<id_obra>/observaciones/ -> registra observación en obra."""
+    """GET/POST /api/v1/obras/<id_obra>/observaciones/ -> lista o registra observación en obra."""
+    if request.method == "GET":
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                        r.id_reporte,
+                        r.id_obra,
+                        r.id_usuario,
+                        r.fecha,
+                        r.observaciones,
+                        COALESCE(
+                            NULLIF(TRIM(CONCAT(COALESCE(u.nombres, ''), ' ', COALESCE(u.apellidos, ''))), ''),
+                            u.usuario,
+                            'Usuario'
+                        ) AS autor
+                    FROM reporte r
+                    LEFT JOIN usuario u ON u.id_usuario = r.id_usuario
+                    WHERE r.id_obra = %s
+                    ORDER BY r.id_reporte DESC;
+                    """,
+                    [int(id_obra)],
+                )
+                rows = cursor.fetchall()
+
+            items = [
+                {
+                    "id": r[0],
+                    "id_reporte": r[0],
+                    "id_obra": r[1],
+                    "id_usuario": r[2],
+                    "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3] or ""),
+                    "observacion": r[4] or "",
+                    "observaciones": r[4] or "",
+                    "autor": r[5] or "Usuario",
+                }
+                for r in rows
+            ]
+            return JsonResponse({"observaciones": items, "total": len(items)}, status=200)
+        except Exception as exc:
+            return JsonResponse({"error": f"Error al listar observaciones: {exc}"}, status=500)
+
     if request.method != "POST":
         return JsonResponse({"error": "Método no permitido."}, status=405)
 
@@ -3117,38 +3159,87 @@ def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     except json.JSONDecodeError:
         return JsonResponse({"error": "JSON inválido."}, status=400)
 
-    obs = sanitize_text_input(str(data.get("observacion") or data.get("detalle") or "").strip())
+    if not isinstance(data, dict):
+        data = {}
+
+    obs_raw = ""
+    for clave in ("observacion", "observaciones", "detalle", "comentario", "texto", "nota"):
+        val = data.get(clave)
+        if val is not None and str(val).strip():
+            obs_raw = str(val).strip()
+            break
+
+    obs = sanitize_text_input(obs_raw).strip() if obs_raw else ""
     if not obs:
         return JsonResponse({"error": "La observación es obligatoria."}, status=400)
 
+    obs = obs[:500]
     id_usr = _resolver_id_usuario_despacho(request) or 1
+
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+
+                guardado = False
                 for tabla_obs in ("observacion_obra", "obra_observacion"):
                     cols_t = _columnas_tabla_pg(tabla_obs)
                     if cols_t:
                         c_list = []
                         v_list = []
                         for col, val in (
-                            ("id_obra", id_obra),
-                            ("id_usuario", id_usr),
+                            ("id_obra", int(id_obra)),
+                            ("id_usuario", int(id_usr)),
                             ("observacion", obs),
+                            ("observaciones", obs),
                             ("detalle", obs),
                         ):
                             if col in cols_t:
                                 c_list.append(col)
                                 v_list.append(val)
-                        cursor.execute(
-                            f"INSERT INTO {tabla_obs} ({', '.join(c_list)}) VALUES ({', '.join(['%s']*len(c_list))});",
-                            v_list,
+                        if c_list:
+                            cursor.execute(
+                                f"INSERT INTO {tabla_obs} ({', '.join(c_list)}) VALUES ({', '.join(['%s'] * len(c_list))});",
+                                v_list,
+                            )
+                            guardado = True
+                            break
+
+                if not guardado:
+                    cols_rep = _columnas_tabla_pg("reporte")
+                    if not cols_rep:
+                        return JsonResponse(
+                            {"error": "No se encontró tabla de observaciones o reportes en la BD."},
+                            status=500,
                         )
-                        break
-        return JsonResponse({"id_obra": id_obra, "observacion": obs}, status=201)
+                    c_rep = []
+                    v_rep = []
+                    if "id_obra" in cols_rep:
+                        c_rep.append("id_obra")
+                        v_rep.append(int(id_obra))
+                    if "id_usuario" in cols_rep:
+                        c_rep.append("id_usuario")
+                        v_rep.append(int(id_usr))
+                    if "fecha" in cols_rep:
+                        c_rep.append("fecha")
+                        v_rep.append(datetime.now(timezone.utc))
+                    for col_txt in ("observaciones", "observacion", "detalle"):
+                        if col_txt in cols_rep:
+                            c_rep.append(col_txt)
+                            v_rep.append(obs)
+                            break
+
+                    cursor.execute(
+                        f"INSERT INTO reporte ({', '.join(c_rep)}) VALUES ({', '.join(['%s'] * len(c_rep))});",
+                        v_rep,
+                    )
+
+        return JsonResponse(
+            {"id_obra": int(id_obra), "observacion": obs, "observaciones": obs},
+            status=201,
+        )
     except Exception as exc:
         return JsonResponse({"error": f"Error al guardar observación: {exc}"}, status=500)
-
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "R")
