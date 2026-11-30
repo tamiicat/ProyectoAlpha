@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import TourAyuda from './TourAyuda';
 
 const CONFIG_ROLES = {
@@ -135,6 +135,16 @@ const CONFIG_ROLES = {
   },
 };
 
+const normalizarRol = (rolCrudo) => {
+  const texto = String(rolCrudo || '').toLowerCase().trim();
+  if (texto.includes('admin')) return 'admin';
+  if (texto.includes('bodeg')) return 'bodeguero';
+  if (texto.includes('tecnic') || texto.includes('técnic')) return 'tecnico';
+  if (texto.includes('finanz')) return 'finanzas';
+  if (texto.includes('supervis')) return 'supervisor';
+  return '';
+};
+
 export default function DashboardLayout() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -148,22 +158,37 @@ export default function DashboardLayout() {
     } catch {
       return null;
     }
-  }, []);
+  }, [location.pathname]);
 
-  const rolRaw = (
-    sessionStorage.getItem('rolVistaFYAG') ||
-    sesion?.rol ||
-    sesion?.role ||
-    'admin'
-  ).toLowerCase();
-  const rolKey = CONFIG_ROLES[rolRaw] ? rolRaw : 'admin';
+  const token = sesion?.token || sesion?.access_token;
+  const rolKey = normalizarRol(sesion?.rol || sesion?.role);
   const tema = CONFIG_ROLES[rolKey];
+
+  // Si no hay sesión válida o el rol no es reconocido, expulsar al login
+  if (!token || !tema) {
+    return <Navigate to="/" replace />;
+  }
+
+  // Verificar que la ruta actual esté autorizada para el rol real del usuario
+  const rutaActual = location.pathname.replace(/\/+$/, '') || '/';
+  const rutasPermitidas = [
+    tema.rutaInicio,
+    ...tema.secciones.flatMap((sec) => sec.items.map((item) => item.ruta)),
+  ];
+
+  const rutaAutorizada = rutasPermitidas.some(
+    (ruta) => rutaActual === ruta || rutaActual.startsWith(`${ruta}/`)
+  );
+
+  if (!rutaAutorizada) {
+    return <Navigate to={tema.rutaInicio} replace />;
+  }
 
   const handleCerrarSesion = () => {
     localStorage.removeItem('usuarioFYAG');
     sessionStorage.removeItem('usuarioFYAG');
     sessionStorage.removeItem('rolVistaFYAG');
-    navigate('/');
+    navigate('/', { replace: true });
   };
 
   return (

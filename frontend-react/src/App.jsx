@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/auth/Login';
 import Dashboard from './pages/modulos/Dashboard';
 import DashboardLayout from './components/DashboardLayout';
+import RutaProtegida from './components/RutaProtegida';
 import GestionUsuarios from './pages/modulos/GestionUsuarios';
 import Inventario from './pages/modulos/Inventario';
 import Cardex from './pages/modulos/Cardex';
@@ -33,15 +34,57 @@ export default function App() {
         {/* Ruta principal: Login */}
         <Route path="/" element={<Login />} />
 
-        {/* Paneles por rol (integrados en Dashboard) */}
-        <Route path="/admin" element={<Dashboard rol="admin" />} />
-        <Route path="/bodeguero" element={<Dashboard rol="bodeguero" />} />
-        <Route path="/tecnico" element={<Dashboard rol="tecnico" />} />
-        <Route path="/finanzas" element={<Dashboard rol="finanzas" />} />
-        <Route path="/supervisor" element={<Dashboard rol="supervisor" />} />
-        <Route path="/dashboard" element={<Dashboard rol="admin" />} />
+        {/* Paneles por rol protegidos con RutaProtegida */}
+        <Route
+          path="/admin"
+          element={
+            <RutaProtegida rolesPermitidos={['admin']}>
+              <Dashboard rol="admin" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/bodeguero"
+          element={
+            <RutaProtegida rolesPermitidos={['bodeguero']}>
+              <Dashboard rol="bodeguero" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/tecnico"
+          element={
+            <RutaProtegida rolesPermitidos={['tecnico']}>
+              <Dashboard rol="tecnico" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/finanzas"
+          element={
+            <RutaProtegida rolesPermitidos={['finanzas']}>
+              <Dashboard rol="finanzas" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/supervisor"
+          element={
+            <RutaProtegida rolesPermitidos={['supervisor']}>
+              <Dashboard rol="supervisor" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/dashboard"
+          element={
+            <RutaProtegida rolesPermitidos={['admin']}>
+              <Dashboard rol="admin" />
+            </RutaProtegida>
+          }
+        />
 
-        {/* Módulos del sistema con Sidebar persistente */}
+        {/* Módulos del sistema con Sidebar persistente y validación RBAC en DashboardLayout */}
         <Route element={<DashboardLayout />}>
           <Route path="/gestion-usuarios" element={<GestionUsuarios />} />
           <Route path="/inventario" element={<Inventario />} />
