@@ -2184,7 +2184,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
 
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita o desactiva con justificación."""
+    """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita/desactiva o encola autorización."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -2202,12 +2202,6 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
         data = {}
 
     justificacion = _extraer_justificacion(data)
-    if not justificacion or len(justificacion) < 5:
-        return JsonResponse(
-            {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
-            status=400,
-        )
-
     es_eliminar = request.method == "DELETE"
     accion_req = "ELIMINACION" if es_eliminar else "MODIFICACION"
     cambios_limpios: dict[str, Any] = {}
@@ -2215,13 +2209,20 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     if es_eliminar:
         cambios_limpios["activo"] = False
     else:
-        nombre = sanitize_text_input(str(data.get("nombre", data.get("nombre_categoria", ""))).strip())
+        nombre = sanitize_text_input(
+            str(data.get("nombre", data.get("nombre_categoria", ""))).strip()
+        )
         if nombre:
             cambios_limpios["nombre"] = nombre[:100]
         if isinstance(data.get("activo"), bool):
             cambios_limpios["activo"] = data["activo"]
 
-    if role != "ADMIN_TI":
+    if justificacion or role != "ADMIN_TI":
+        if not justificacion or len(justificacion) < 5:
+            return JsonResponse(
+                {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
+                status=400,
+            )
         return _encolar_autorizacion_supabase(
             request=request,
             tabla_afectada="categoria",
@@ -2263,12 +2264,14 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
             status=200,
         )
     except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar categoría: {exc}"}, status=500)
+        return JsonResponse(
+            {"error": f"Error PostgreSQL al actualizar categoría: {exc}"}, status=500
+        )
 
 
 @csrf_exempt
 def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/ubicaciones/<id_ubicacion>/ -> edita o desactiva bodega/ubicación."""
+    """PUT/PATCH/DELETE /api/v1/ubicaciones/<id_ubicacion>/ -> edita/desactiva o encola autorización."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -2286,12 +2289,6 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
         data = {}
 
     justificacion = _extraer_justificacion(data)
-    if not justificacion or len(justificacion) < 5:
-        return JsonResponse(
-            {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
-            status=400,
-        )
-
     es_eliminar = request.method == "DELETE"
     accion_req = "ELIMINACION" if es_eliminar else "MODIFICACION"
     cambios_limpios: dict[str, Any] = {}
@@ -2300,7 +2297,9 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
         cambios_limpios["activo"] = False
     else:
         if "bodega" in data or "nombre" in data:
-            bodega = sanitize_text_input(str(data.get("bodega", data.get("nombre", ""))).strip())[:100]
+            bodega = sanitize_text_input(
+                str(data.get("bodega", data.get("nombre", ""))).strip()
+            )[:100]
             if bodega:
                 cambios_limpios["bodega"] = bodega
         if "detalle" in data or "descripcion" in data:
@@ -2310,7 +2309,12 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
         if isinstance(data.get("activo"), bool):
             cambios_limpios["activo"] = data["activo"]
 
-    if role != "ADMIN_TI":
+    if justificacion or role != "ADMIN_TI":
+        if not justificacion or len(justificacion) < 5:
+            return JsonResponse(
+                {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
+                status=400,
+            )
         return _encolar_autorizacion_supabase(
             request=request,
             tabla_afectada="ubicacion",
@@ -2349,7 +2353,12 @@ def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
             status=200,
         )
     except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar ubicación: {exc}"}, status=500)
+        return JsonResponse(
+            {"error": f"Error PostgreSQL al actualizar ubicación: {exc}"}, status=500
+        )
+
+
+
 
 
 @csrf_exempt
