@@ -1219,7 +1219,7 @@ def api_clientes(request: Any) -> JsonResponse:
 
 @csrf_exempt
 def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva con justificación."""
+    """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva con justificación previa autorización."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1288,45 +1288,20 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
         elif "correo" in cols_cli:
             cambios_limpios["correo"] = correo_limpio
 
-    etiqueta = f"{cambios_limpios.get('nombres', '')} {cambios_limpios.get('apellidos', '')}".strip()
-    if role != "ADMIN_TI":
-        return _encolar_autorizacion_supabase(
-            request=request,
-            tabla_afectada="cliente",
-            pk_col=pk_col,
-            id_registro=id_cliente,
-            accion=accion_req,
-            justificacion=justificacion,
-            datos_propuestos=cambios_limpios,
-            etiqueta_registro=etiqueta or f"ID #{id_cliente}",
-        )
-
     if not cambios_limpios:
-        return JsonResponse({"id_cliente": id_cliente}, status=200)
+        return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
 
-    id_usr = _resolver_id_usuario_despacho(request) or 1
-    updates = [f"{col} = %s" for col in cambios_limpios]
-    params = list(cambios_limpios.values()) + [id_cliente]
-
-    try:
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE cliente SET {', '.join(updates)} WHERE {pk_col} = %s;",
-                    params,
-                )
-        return JsonResponse(
-            {
-                "id": id_cliente,
-                "id_cliente": id_cliente,
-                "actualizado": True,
-                "mensaje": "Cliente actualizado y guardado en Supabase.",
-            },
-            status=200,
-        )
-    except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar cliente: {exc}"}, status=500)
+    etiqueta = f"{cambios_limpios.get('nombres', '')} {cambios_limpios.get('apellidos', '')}".strip()
+    return _encolar_autorizacion_supabase(
+        request=request,
+        tabla_afectada="cliente",
+        pk_col=pk_col,
+        id_registro=id_cliente,
+        accion=accion_req,
+        justificacion=justificacion,
+        datos_propuestos=cambios_limpios,
+        etiqueta_registro=etiqueta or f"Cliente #{id_cliente}",
+    )
 
 
 @csrf_exempt
