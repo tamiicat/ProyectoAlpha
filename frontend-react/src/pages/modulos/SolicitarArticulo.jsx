@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
 
@@ -8,6 +8,8 @@ export default function SolicitarArticulo() {
     const [obras, setObras] = useState([]);
     const [articulos, setArticulos] = useState([]);
     const [solicitudesRecientes, setSolicitudesRecientes] = useState([]);
+    const [totalSolicitudes, setTotalSolicitudes] = useState(0);
+    const [cargandoHistorial, setCargandoHistorial] = useState(true);
     const [errorCarga, setErrorCarga] = useState('');
     const [aviso, setAviso] = useState(null);
     const [enviando, setEnviando] = useState(false);
@@ -20,6 +22,30 @@ export default function SolicitarArticulo() {
     const [idArticuloActual, setIdArticuloActual] = useState('');
     const [cantidadActual, setCantidadActual] = useState('');
     const [detalles, setDetalles] = useState([]);
+
+    // Paginación del historial
+    const [paginaActual, setPaginaActual] = useState(1);
+    const [porPagina, setPorPagina] = useState(10);
+
+    const cargarSolicitudes = useCallback(async () => {
+        setCargandoHistorial(true);
+        try {
+            const data = await apiFetch('/solicitudes/');
+            const lista = Array.isArray(data) ? data : (data.solicitudes || data.results || []);
+            const ordenadas = [...lista].sort((a, b) => {
+                const idA = Number(a.id_solicitud ?? a.id ?? 0);
+                const idB = Number(b.id_solicitud ?? b.id ?? 0);
+                if (idB !== idA) return idB - idA;
+                return Number(b.id_detalle ?? 0) - Number(a.id_detalle ?? 0);
+            });
+            setSolicitudesRecientes(ordenadas);
+            setTotalSolicitudes(typeof data?.total === 'number' ? data.total : ordenadas.length);
+        } catch (err) {
+            console.error('Error al cargar historial de solicitudes:', err.message);
+        } finally {
+            setCargandoHistorial(false);
+        }
+    }, []);
 
     useEffect(() => {
         apiFetch('/obras/')
@@ -56,15 +82,8 @@ export default function SolicitarArticulo() {
                 setErrorCarga((prev) => prev || 'No se pudieron cargar los artículos desde el servidor.');
             });
 
-        apiFetch('/solicitudes/')
-            .then((data) => {
-                const lista = Array.isArray(data) ? data : (data.solicitudes || []);
-                setSolicitudesRecientes(lista);
-            })
-            .catch((err) => {
-                console.error('Error al cargar historial de solicitudes:', err.message);
-            });
-    }, []);
+        cargarSolicitudes();
+    }, [cargarSolicitudes]);
 
     const handleAgregarArticulo = () => {
         setAviso(null);
@@ -134,22 +153,20 @@ export default function SolicitarArticulo() {
 
         setEnviando(true);
         try {
-            const respuestas = [];
             for (const item of detalles) {
-                const resp = await apiFetch('/solicitudes/', {
+                await apiFetch('/solicitudes/', {
                     method: 'POST',
                     body: JSON.stringify({
+                        id_obra: Number(idObra),
                         sku: item.sku,
                         cantidad: item.cantidad,
                         observacion: textoObservacion
                     })
                 });
-                if (resp?.solicitud) respuestas.push(resp.solicitud);
             }
 
-            if (respuestas.length > 0) {
-                setSolicitudesRecientes((prev) => [...respuestas, ...prev]);
-            }
+            await cargarSolicitudes();
+            setPaginaActual(1);
 
             setAviso({ tipo: 'success', mensaje: 'Solicitud enviada correctamente al servidor.' });
             setIdObra('');
@@ -164,6 +181,40 @@ export default function SolicitarArticulo() {
         } finally {
             setEnviando(false);
         }
+    };
+
+    const obtenerInfoArticulo = (sol) => {
+        const encontrado = articulos.find(
+            (art) => Number(art.id_articulo) === Number(sol.id_articulo)
+        );
+        return {
+            sku: sol.sku || encontrado?.sku || (sol.id_articulo ? `ART-${sol.id_articulo}` : '—'),
+            nombre: sol.articulo || encontrado?.nombre || 'Artículo sin nombre'
+        };
+    };
+
+    const obtenerBadgeEstado = (estadoCrudo) => {
+        const estado = String(estadoCrudo || 'PENDIENTE').toUpperCase();
+        if (estado.includes('APROB')) {
+            return <span className="badge bg-success rounded-pill">{estado}</span>;
+        }
+        if (estado.includes('RECHAZ')) {
+            return <span className="badge bg-danger rounded-pill">{estado}</span>;
+        }
+        return <span className="badge bg-warning text-dark rounded-pill">{estado}</span>;
+    };
+
+    // Cálculos de paginación
+    const totalRegistros = solicitudesRecientes.length;
+    const totalPaginas = Math.max(1, Math.ceil(totalRegistros / porPagina));
+    const paginaSegura = Math.min(paginaActual, totalPaginas);
+    const indiceInicio = (paginaSegura - 1) * porPagina;
+    const indiceFin = Math.min(indiceInicio + porPagina, totalRegistros);
+    const solicitudesPaginadas = solicitudesRecientes.slice(indiceInicio, indiceFin);
+
+    const handleCambiarPorPagina = (e) => {
+        setPorPagina(Number(e.target.value));
+        setPaginaActual(1);
     };
 
     return (
@@ -184,7 +235,7 @@ export default function SolicitarArticulo() {
                     </div>
                 </div>
 
-                <div className="bg-white p-5 border-top-0">
+                <div className="bg-white p-4 p-md-5 border-top-0">
                     {errorCarga && (
                         <div className="alert alert-warning mb-4" role="alert">
                             {errorCarga}
@@ -312,7 +363,8 @@ export default function SolicitarArticulo() {
                                                     <td className="px-3 text-muted fw-semibold">{item.sku}</td>
                                                     <td className="fw-semibold">{item.nombre}</td>
                                                     <td className="text-center fw-bold">
-                                                        {item.cantidad} <span className="fw-normal text-muted small">{item.unidad_de_medida}</span>
+                                                        {item.cantidad}{' '}
+                                                        <span className="fw-normal text-muted small">{item.unidad_de_medida}</span>
                                                     </td>
                                                     <td className="text-center">
                                                         <button
@@ -363,42 +415,127 @@ export default function SolicitarArticulo() {
                         </div>
                     </form>
 
-                    {/* Historial rápido de solicitudes registradas en el backend */}
-                    {solicitudesRecientes.length > 0 && (
-                        <div className="mt-5 pt-4 border-top">
-                            <h6 className="fw-bold mb-3" style={{ color: '#2b3d52' }}>
-                                Solicitudes Recientes ({solicitudesRecientes.length})
+                    {/* Historial paginado de solicitudes registradas en el backend */}
+                    <div className="mt-5 pt-4 border-top">
+                        <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
+                            <h6 className="fw-bold mb-0" style={{ color: '#2b3d52' }}>
+                                Solicitudes Recientes ({totalSolicitudes})
                             </h6>
-                            <div className="table-responsive rounded border shadow-sm">
-                                <table className="table table-sm table-hover align-middle mb-0">
-                                    <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
-                                        <tr>
-                                            <th className="py-2 px-3">ID</th>
-                                            <th className="py-2">SKU</th>
-                                            <th className="py-2 text-center">Cantidad</th>
-                                            <th className="py-2">Observación</th>
-                                            <th className="py-2 text-center">Estado</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {solicitudesRecientes.map((sol, idx) => (
-                                            <tr key={sol.id ?? idx}>
-                                                <td className="px-3 text-muted small">#{sol.id ?? idx + 1}</td>
-                                                <td className="fw-semibold small">{sol.sku}</td>
-                                                <td className="text-center fw-bold">{sol.cantidad}</td>
-                                                <td className="small text-muted">{sol.observacion}</td>
-                                                <td className="text-center">
-                                                    <span className="badge bg-warning text-dark rounded-pill">
-                                                        {sol.estado ?? 'PENDIENTE'}
-                                                    </span>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
+                            {totalRegistros > 0 && (
+                                <div className="d-flex align-items-center gap-2">
+                                    <label htmlFor="selectorPorPagina" className="small text-muted mb-0">
+                                        Mostrar:
+                                    </label>
+                                    <select
+                                        id="selectorPorPagina"
+                                        value={porPagina}
+                                        onChange={handleCambiarPorPagina}
+                                        className="form-select form-select-sm bg-light"
+                                        style={{ width: 'auto' }}
+                                    >
+                                        <option value={10}>10</option>
+                                        <option value={15}>15</option>
+                                        <option value={25}>25</option>
+                                        <option value={50}>50</option>
+                                    </select>
+                                    <span className="small text-muted">por página</span>
+                                </div>
+                            )}
                         </div>
-                    )}
+
+                        {cargandoHistorial ? (
+                            <p className="text-muted small mb-0">Cargando solicitudes recientes...</p>
+                        ) : totalRegistros === 0 ? (
+                            <p className="text-muted small mb-0">No hay solicitudes registradas todavía.</p>
+                        ) : (
+                            <>
+                                <div className="table-responsive rounded border shadow-sm">
+                                    <table className="table table-sm table-hover align-middle mb-0">
+                                        <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
+                                            <tr>
+                                                <th className="py-2 px-3">ID</th>
+                                                <th className="py-2">Artículo / SKU</th>
+                                                <th className="py-2 text-center">Cantidad</th>
+                                                <th className="py-2">Observación</th>
+                                                <th className="py-2 text-center">Estado</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {solicitudesPaginadas.map((sol, idx) => {
+                                                const idSolicitud = sol.id_solicitud ?? sol.id ?? '—';
+                                                const infoArt = obtenerInfoArticulo(sol);
+                                                const textoObs = (sol.observacion || sol.comentarios || '').trim() || 'Sin observación';
+
+                                                return (
+                                                    <tr key={`${idSolicitud}-${sol.id_detalle ?? idx}`}>
+                                                        <td className="px-3 text-muted small fw-semibold">
+                                                            #{idSolicitud}
+                                                        </td>
+                                                        <td className="small">
+                                                            <div className="fw-semibold text-dark">{infoArt.nombre}</div>
+                                                            <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                                                                SKU: {infoArt.sku}
+                                                            </div>
+                                                        </td>
+                                                        <td className="text-center fw-bold">{sol.cantidad ?? 0}</td>
+                                                        <td className="small text-muted">{textoObs}</td>
+                                                        <td className="text-center">
+                                                            {obtenerBadgeEstado(sol.estado)}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                {/* Controles de paginación */}
+                                <div className="d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 mt-3">
+                                    <span className="small text-muted">
+                                        Mostrando {indiceInicio + 1}–{indiceFin} de {totalRegistros} registros (Página {paginaSegura} de {totalPaginas})
+                                    </span>
+                                    <nav aria-label="Paginación de solicitudes recientes">
+                                        <ul className="pagination pagination-sm mb-0">
+                                            <li className={`page-item ${paginaSegura === 1 ? 'disabled' : ''}`}>
+                                                <button
+                                                    type="button"
+                                                    className="page-link"
+                                                    onClick={() => setPaginaActual((p) => Math.max(1, p - 1))}
+                                                >
+                                                    Anterior
+                                                </button>
+                                            </li>
+                                            {Array.from({ length: totalPaginas }, (_, i) => i + 1).map((num) => (
+                                                <li key={num} className={`page-item ${num === paginaSegura ? 'active' : ''}`}>
+                                                    <button
+                                                        type="button"
+                                                        className="page-link"
+                                                        onClick={() => setPaginaActual(num)}
+                                                        style={
+                                                            num === paginaSegura
+                                                                ? { backgroundColor: '#2b3d52', borderColor: '#2b3d52' }
+                                                                : {}
+                                                        }
+                                                    >
+                                                        {num}
+                                                    </button>
+                                                </li>
+                                            ))}
+                                            <li className={`page-item ${paginaSegura === totalPaginas ? 'disabled' : ''}`}>
+                                                <button
+                                                    type="button"
+                                                    className="page-link"
+                                                    onClick={() => setPaginaActual((p) => Math.min(totalPaginas, p + 1))}
+                                                >
+                                                    Siguiente
+                                                </button>
+                                            </li>
+                                        </ul>
+                                    </nav>
+                                </div>
+                            </>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
