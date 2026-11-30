@@ -962,7 +962,7 @@ def api_proveedores(request: Any) -> JsonResponse:
 
 @csrf_exempt
 def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva con justificación."""
+    """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva con justificación previa autorización."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -1015,44 +1015,19 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
         elif "correo" in cols_prov:
             cambios_limpios["correo"] = correo_limpio
 
-    if role != "ADMIN_TI":
-        return _encolar_autorizacion_supabase(
-            request=request,
-            tabla_afectada="proveedor",
-            pk_col=pk_col,
-            id_registro=id_proveedor,
-            accion=accion_req,
-            justificacion=justificacion,
-            datos_propuestos=cambios_limpios,
-            etiqueta_registro=cambios_limpios.get("razon_social", f"ID #{id_proveedor}"),
-        )
-
     if not cambios_limpios:
-        return JsonResponse({"id_proveedor": id_proveedor}, status=200)
+        return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
 
-    id_usr = _resolver_id_usuario_despacho(request) or 1
-    updates = [f"{col} = %s" for col in cambios_limpios]
-    params = list(cambios_limpios.values()) + [id_proveedor]
-
-    try:
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE proveedor SET {', '.join(updates)} WHERE {pk_col} = %s;",
-                    params,
-                )
-        return JsonResponse(
-            {
-                "id": id_proveedor,
-                "id_proveedor": id_proveedor,
-                "actualizado": True,
-                "mensaje": "Proveedor actualizado y guardado en Supabase.",
-            },
-            status=200,
-        )
-    except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar proveedor: {exc}"}, status=500)
+    return _encolar_autorizacion_supabase(
+        request=request,
+        tabla_afectada="proveedor",
+        pk_col=pk_col,
+        id_registro=id_proveedor,
+        accion=accion_req,
+        justificacion=justificacion,
+        datos_propuestos=cambios_limpios,
+        etiqueta_registro=cambios_limpios.get("razon_social", f"Proveedor #{id_proveedor}"),
+    )
 
 
 @csrf_exempt
@@ -1811,7 +1786,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
         ).lower()
 
         # 1) Si NO viene id_autorizacion pero sí viene tabla_afectada/modulo + justificacion,
-        # el modal está CREANDO una solicitud nueva (ej. desde Gestión de Obras):
+        # el modal está CREANDO una solicitud nueva (ej. desde Obras, Proveedores, Clientes, etc.):
         if not id_aut and (data.get("tabla_afectada") or data.get("modulo")):
             tabla_req = sanitize_text_input(
                 str(data.get("tabla_afectada") or data.get("modulo") or "").strip()
@@ -1820,6 +1795,16 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 tabla_req = "obra"
             elif tabla_req in ("inventario", "articulos", "inventario_bodega"):
                 tabla_req = "articulo"
+            elif tabla_req in ("proveedores", "gestion_proveedores", "finanzas_costos"):
+                tabla_req = "proveedor"
+            elif tabla_req in ("clientes", "gestion_clientes"):
+                tabla_req = "cliente"
+            elif tabla_req in ("categorias", "gestion_categorias"):
+                tabla_req = "categoria"
+            elif tabla_req in ("ubicaciones", "bodegas", "gestion_ubicaciones"):
+                tabla_req = "ubicacion"
+            elif tabla_req in ("usuarios", "gestion_usuarios", "usuarios_roles"):
+                tabla_req = "usuario"
 
             pk_map = {
                 "obra": "id_obra",
@@ -1832,14 +1817,19 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             }
             pk_col = pk_map.get(tabla_req, f"id_{tabla_req}")
             datos_prop = (
-                data.get("datos_propuestos")
+                dict(data["datos_propuestos"])
                 if isinstance(data.get("datos_propuestos"), dict)
                 else {}
             )
             id_reg = (
                 data.get("id_registro")
+                or data.get("id_proveedor")
                 or data.get("id_obra")
                 or data.get("id_articulo")
+                or data.get("id_cliente")
+                or data.get("id_categoria")
+                or data.get("id_ubicacion")
+                or data.get("id_usuario")
                 or datos_prop.get("id_registro")
                 or datos_prop.get(pk_col)
                 or datos_prop.get("id")
@@ -1847,11 +1837,22 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             just_req = _extraer_justificacion(data)
             acc_req = str(data.get("accion") or data.get("tipo_accion") or "modificar")
 
+            if _normalizar_accion_enum(acc_req) == "eliminar" and not datos_prop:
+                datos_prop = {"activo": False}
+
             if not id_reg:
                 return JsonResponse(
                     {"error": "Falta el identificador del registro a modificar/eliminar."},
                     status=400,
                 )
+
+            etiqueta_default = (
+                data.get("etiqueta")
+                or datos_prop.get("razon_social")
+                or datos_prop.get("nombre")
+                or datos_prop.get("bodega")
+                or f"{tabla_req.capitalize()} #{id_reg}"
+            )
 
             return _encolar_autorizacion_supabase(
                 request=request,
@@ -1861,11 +1862,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 accion=acc_req,
                 justificacion=just_req,
                 datos_propuestos=datos_prop,
-                etiqueta_registro=str(
-                    data.get("etiqueta")
-                    or datos_prop.get("nombre")
-                    or f"{tabla_req.capitalize()} #{id_reg}"
-                ),
+                etiqueta_registro=str(etiqueta_default),
             )
 
         # 2) Flujo de aprobación/rechazo (solo ADMIN_TI):
