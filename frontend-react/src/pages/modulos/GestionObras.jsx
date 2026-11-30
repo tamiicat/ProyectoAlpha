@@ -44,28 +44,48 @@ export default function GestionObras() {
 
     const [formData, setFormData] = useState(estadoInicialFormulario);
 
-    const normalizarObra = (o, idx) => ({
-        id_obra: o.id_obra ?? o.id ?? idx + 1,
-        codigo_obra: o.codigo_obra ?? o.codigo ?? `OB-${o.id_obra ?? o.id ?? idx + 1}`,
-        id_usuario: o.id_usuario ?? o.usuario_id ?? '',
-        usuario_nombre: o.usuario_nombre ?? o.usuario ?? 'Sin asignar',
-        id_cliente: o.id_cliente ?? o.cliente_id ?? '',
-        cliente_nombre: o.cliente_nombre ?? o.cliente ?? 'Sin cliente',
-        nombre: o.nombre ?? `Obra #${o.id_obra ?? o.id ?? idx + 1}`,
-        tipo: o.tipo ?? 'instalación',
-        estado: (o.estado || 'pendiente').toLowerCase(),
-        fecha_inicio: o.fecha_inicio ?? '',
-        fecha_termino: o.fecha_termino ?? null,
-        observaciones: o.observaciones ?? o.observacion ?? '',
-        activo: o.activo !== undefined ? Boolean(o.activo) : true,
-        detalles: Array.isArray(o.detalles)
+    const normalizarObra = (o, idx) => {
+        const listaObs = Array.isArray(o.observaciones)
+            ? o.observaciones.map((item) => String(item || '').trim()).filter(Boolean)
+            : (typeof o.observaciones === 'string' && o.observaciones.trim()
+                ? [o.observaciones.trim()]
+                : []);
+
+        const obsReciente =
+            (typeof o.observacion === 'string' && o.observacion.trim()) ||
+            listaObs[0] ||
+            '';
+
+        const detallesNormalizados = Array.isArray(o.detalles) && o.detalles.length > 0
             ? o.detalles.map((det, dIdx) => ({
                   id_detalle: det.id_detalle ?? det.id ?? dIdx + 1,
                   id_obra: det.id_obra ?? o.id_obra ?? o.id ?? idx + 1,
                   observaciones: det.observaciones ?? det.observacion ?? ''
               }))
-            : []
-    });
+            : listaObs.map((texto, dIdx) => ({
+                  id_detalle: dIdx + 1,
+                  id_obra: o.id_obra ?? o.id ?? idx + 1,
+                  observaciones: texto
+              }));
+
+        return {
+            id_obra: o.id_obra ?? o.id ?? idx + 1,
+            codigo_obra: o.codigo_obra ?? o.codigo ?? `OB-${o.id_obra ?? o.id ?? idx + 1}`,
+            id_usuario: o.id_usuario ?? o.usuario_id ?? '',
+            usuario_nombre: o.usuario_nombre ?? o.usuario ?? 'Sin asignar',
+            id_cliente: o.id_cliente ?? o.cliente_id ?? '',
+            cliente_nombre: o.cliente_nombre ?? o.cliente ?? 'Sin cliente',
+            nombre: o.nombre ?? `Obra #${o.id_obra ?? o.id ?? idx + 1}`,
+            tipo: o.tipo ?? 'instalación',
+            estado: (o.estado || 'pendiente').toLowerCase(),
+            fecha_inicio: o.fecha_inicio ?? '',
+            fecha_termino: o.fecha_termino ?? null,
+            observacion: obsReciente,
+            observaciones: listaObs,
+            activo: o.activo !== undefined ? Boolean(o.activo) : true,
+            detalles: detallesNormalizados
+        };
+    };
 
     const cargarObrasYCatalogos = async (idObraDetallesAbierta = null) => {
         setCargando(true);
@@ -146,8 +166,11 @@ export default function GestionObras() {
     };
 
     const obtenerResumenObservacion = (obra) => {
-        if (obra.observaciones && String(obra.observaciones).trim()) {
-            return obra.observaciones;
+        if (obra.observacion && String(obra.observacion).trim()) {
+            return String(obra.observacion).trim();
+        }
+        if (Array.isArray(obra.observaciones) && obra.observaciones.length > 0) {
+            return obra.observaciones.join(' · ');
         }
         if (obra.detalles && obra.detalles.length > 0) {
             const ultima = obra.detalles[obra.detalles.length - 1];
