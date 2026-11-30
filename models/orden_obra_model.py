@@ -535,6 +535,7 @@ def crear_item_inventario(
     precio: float = 0.0,
     stock_critico: int = 5,
     usuario_ref: Optional[str] = None,
+    justificacion: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Crea o actualiza un artículo directamente en la tabla 'articulo'."""
     cat_ref = categoria_id if categoria_id not in (None, "") else categoria
@@ -546,6 +547,11 @@ def crear_item_inventario(
     codigo_sku = str(sku).strip()[:20] if sku and str(sku).strip() else None
     nombre_limpio = str(nombre).strip()[:200]
     unidad_limpia = str(unidad).strip()[:25] if unidad and str(unidad).strip() else "unidad"
+    justificacion_limpia = (
+        str(justificacion).strip()[:500]
+        if justificacion and str(justificacion).strip()
+        else "Alta inicial de artículo en inventario"
+    )
 
     try:
         precio_dec = Decimal(str(precio)).quantize(Decimal("0.01"))
@@ -588,27 +594,62 @@ def crear_item_inventario(
                     _set_pg_usuario_sesion(cursor, id_usr_sesion)
                     cursor.execute(
                         """
-                        INSERT INTO articulo (
-                            id_categoria, id_ubicacion, codigo_de_barras, nombre,
-                            stock_actual, stock_critico, unidad_de_medida, precio,
-                            fecha_ingreso, estado, activo
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
-                        RETURNING id_articulo;
-                        """,
-                        [
-                            int(cat_final),
-                            int(ubi_final),
-                            codigo_sku,
-                            nombre_limpio,
-                            int(stock),
-                            int(stock_critico),
-                            unidad_limpia,
-                            precio_dec,
-                            ahora,
-                            estado_art,
-                        ],
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = 'articulo';
+                        """
                     )
+                    cols_art = {str(r[0]) for r in cursor.fetchall()}
+
+                    if "justificacion" in cols_art:
+                        cursor.execute(
+                            """
+                            INSERT INTO articulo (
+                                id_categoria, id_ubicacion, codigo_de_barras, nombre,
+                                stock_actual, stock_critico, unidad_de_medida, precio,
+                                fecha_ingreso, estado, activo, justificacion
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s)
+                            RETURNING id_articulo;
+                            """,
+                            [
+                                int(cat_final),
+                                int(ubi_final),
+                                codigo_sku,
+                                nombre_limpio,
+                                int(stock),
+                                int(stock_critico),
+                                unidad_limpia,
+                                precio_dec,
+                                ahora,
+                                estado_art,
+                                justificacion_limpia,
+                            ],
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            INSERT INTO articulo (
+                                id_categoria, id_ubicacion, codigo_de_barras, nombre,
+                                stock_actual, stock_critico, unidad_de_medida, precio,
+                                fecha_ingreso, estado, activo
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
+                            RETURNING id_articulo;
+                            """,
+                            [
+                                int(cat_final),
+                                int(ubi_final),
+                                codigo_sku,
+                                nombre_limpio,
+                                int(stock),
+                                int(stock_critico),
+                                unidad_limpia,
+                                precio_dec,
+                                ahora,
+                                estado_art,
+                            ],
+                        )
                     nuevo_id = int(cursor.fetchone()[0])
                 obj = Articulo.objects.get(pk=nuevo_id)
 

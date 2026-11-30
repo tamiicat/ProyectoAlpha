@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiFetch } from '../../services/api';
-import ModalJustificacion from './ModalJustificacion';
+import { ModalJustificacionObraStyle } from "../../components/ModalJustificacionObraStyle";
 
 export default function GestionCatalogos() {
     const navigate = useNavigate();
@@ -561,13 +561,23 @@ export default function GestionCatalogos() {
                 </div>
             )}
 
-            <ModalJustificacion
+            <ModalJustificacionObraStyle
                 abierto={modalAut.abierto}
+                tipoEntidad={modalAut.modulo === 'ubicaciones' ? 'Bodega / Ubicación' : 'Categoría'}
                 accion={modalAut.accion}
-                entidadLabel={modalAut.etiqueta}
+                identificador={modalAut.etiqueta}
                 cargando={enviandoAut}
+                onCancelar={() =>
+                    setModalAut({
+                        abierto: false,
+                        modulo: 'categorias',
+                        accion: 'MODIFICACION',
+                        idRegistro: null,
+                        etiqueta: '',
+                        payload: null
+                    })
+                }
                 onConfirmar={confirmarSolicitud}
-                onCancelar={() => setModalAut({ abierto: false, modulo: 'categorias', accion: 'MODIFICACION', idRegistro: null, etiqueta: '', payload: null })}
             />
         </div>
     );

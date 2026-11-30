@@ -91,6 +91,32 @@ DEMO_USERS: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _normalizar_codigo_rol(nombre_rol: Any, id_rol: Any = None) -> str:
+    """Convierte el nombre de rol de Supabase ('administrador', 'supervisor de obras', etc.) a código RBAC."""
+    por_id = {
+        1: "ADMIN_TI",
+        2: "FINANZAS",
+        3: "BODEGUERO",
+        4: "TECNICO",
+        5: "SUPERVISOR_OBRAS",
+    }
+    txt = str(nombre_rol or "").strip().upper()
+    if "ADMIN" in txt:
+        return "ADMIN_TI"
+    if "FINANZ" in txt:
+        return "FINANZAS"
+    if "BODEG" in txt:
+        return "BODEGUERO"
+    if "TECNIC" in txt or "TÉCNIC" in txt:
+        return "TECNICO"
+    if "SUPERVIS" in txt:
+        return "SUPERVISOR_OBRAS"
+    try:
+        return por_id.get(int(id_rol), "TECNICO")
+    except (TypeError, ValueError):
+        return "TECNICO"
+
+
 class MemoryStore:
     """Almacén en memoria compatible con JWTManager para el microservicio."""
 
@@ -115,34 +141,39 @@ class MemoryStore:
 
 
 def _buscar_usuario_modelo_relacional(identificador: str) -> Optional[Dict[str, Any]]:
-    """Intenta autenticar contra las tablas 'usuario' y 'rol' si Django/BD está disponible."""
-    if not identificador:
+    """Autentica contra las tablas 'usuario' y 'rol' por correo electrónico o nombre de usuario."""
+    ident_limpio = str(identificador or "").strip().lstrip("@")
+    if not ident_limpio:
         return None
     try:
         from django.db import connection
 
         if not apps.ready:
-            return None
+            django.setup()
 
         with connection.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT u.id_usuario, u.nombres, u.apellidos, u.correo_electronico,
-                       u.usuario, u.password_hash, r.nombre,
+                       u.usuario, u.password_hash, r.id_rol, r.nombre,
                        r.exento_autorizacion, r.puede_autorizar
                 FROM usuario u
                 JOIN rol r ON r.id_rol = u.id_rol
                 WHERE u.activo = TRUE
                   AND r.activo = TRUE
-                  AND (LOWER(u.correo_electronico) = LOWER(%s) OR LOWER(u.usuario) = LOWER(%s))
+                  AND (
+                      LOWER(TRIM(u.correo_electronico)) = LOWER(%s)
+                      OR LOWER(TRIM(u.usuario)) = LOWER(%s)
+                  )
                 LIMIT 1;
                 """,
-                [identificador, identificador],
+                [ident_limpio, ident_limpio],
             )
             row = cursor.fetchone()
             if not row:
                 return None
 
+            codigo_rol = _normalizar_codigo_rol(row[7], row[6])
             return {
                 "user_id": str(row[0]),
                 "id_usuario": int(row[0]),
@@ -151,9 +182,9 @@ def _buscar_usuario_modelo_relacional(identificador: str) -> Optional[Dict[str, 
                 "correo_electronico": row[3],
                 "usuario": row[4],
                 "password_hash": row[5] or "",
-                "role": (row[6] or "TECNICO").upper(),
-                "exento_autorizacion": bool(row[7]),
-                "puede_autorizar": bool(row[8]),
+                "role": codigo_rol,
+                "exento_autorizacion": bool(row[8]),
+                "puede_autorizar": bool(row[9]),
             }
     except Exception:
         return None
@@ -161,15 +192,15 @@ def _buscar_usuario_modelo_relacional(identificador: str) -> Optional[Dict[str, 
 
 def _resolver_usuario_login(identificador: str) -> Optional[Dict[str, Any]]:
     """Busca primero en 'usuario'/'rol' del modelo relacional y luego en DEMO_USERS."""
-    usuario_bd = _buscar_usuario_modelo_relacional(identificador)
+    ident_limpio = str(identificador or "").strip().lstrip("@")
+    usuario_bd = _buscar_usuario_modelo_relacional(ident_limpio)
     if usuario_bd:
         return usuario_bd
 
-    if identificador in DEMO_USERS:
-        return DEMO_USERS[identificador]
-
-    for data in DEMO_USERS.values():
-        if data.get("usuario", "").lower() == identificador.lower():
+    for correo, data in DEMO_USERS.items():
+        if correo.lower() == ident_limpio.lower():
+            return data
+        if data.get("usuario", "").lower() == ident_limpio.lower():
             return data
 
     return None
@@ -248,6 +279,8 @@ def build_handler(jwt_manager: JWTManager, store: MemoryStore):
                     data.get("email")
                     or data.get("correo_electronico")
                     or data.get("usuario")
+                    or data.get("username")
+                    or data.get("identificador")
                     or ""
                 ).strip()
                 password = data.get("password", "")
@@ -280,6 +313,10 @@ def build_handler(jwt_manager: JWTManager, store: MemoryStore):
                     200,
                     {
                         **tokens,
+                        "user_id": user.get("id_usuario"),
+                        "role": user["role"],
+                        "nombres": user.get("nombres"),
+                        "apellidos": user.get("apellidos"),
                         "user": {
                             "id_usuario": user.get("id_usuario"),
                             "usuario": user.get("usuario"),
