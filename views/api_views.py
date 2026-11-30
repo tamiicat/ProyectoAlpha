@@ -8,6 +8,7 @@ from typing import Any
 from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from models.seguridad_model import hash_password
 
 from controllers.rbac_xss_controller import (
     RBAC_MATRIX,
@@ -2566,6 +2567,8 @@ def api_usuarios(request: Any) -> JsonResponse:
         except json.JSONDecodeError:
             return JsonResponse({"error": "JSON inválido."}, status=400)
 
+        from models.seguridad_model import hash_password
+
         nombres = sanitize_text_input(
             str(data.get("nombres", data.get("nombre", ""))).strip()
         )
@@ -2584,7 +2587,18 @@ def api_usuarios(request: Any) -> JsonResponse:
             str(data.get("rol", data.get("role", ""))).strip()
         ).upper()
         id_rol_raw = data.get("id_rol")
-        password_hash = str(data.get("password_hash", "")).strip() or "pendiente_hash"
+
+        password_plana = str(data.get("password") or data.get("contrasena") or "").strip()
+        password_hash_raw = str(data.get("password_hash", "")).strip()
+        if password_plana:
+            password_hash = hash_password(password_plana)
+        elif password_hash_raw and password_hash_raw != "pendiente_hash":
+            password_hash = password_hash_raw
+        else:
+            return JsonResponse(
+                {"error": "Debe ingresar una contraseña válida para el usuario."},
+                status=400,
+            )
 
         if not email or not nombres:
             return JsonResponse(
