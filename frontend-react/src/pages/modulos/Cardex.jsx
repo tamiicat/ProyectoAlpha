@@ -9,8 +9,14 @@ export default function Cardex() {
     const [errorCarga, setErrorCarga] = useState('');
     const [busqueda, setBusqueda] = useState('');
     const [filtroTipo, setFiltroTipo] = useState('');
+    const [fechaDesde, setFechaDesde] = useState('');
+    const [fechaHasta, setFechaHasta] = useState('');
     const [movimientoSeleccionado, setMovimientoSeleccionado] = useState(null);
     const [modoImpresion, setModoImpresion] = useState('ficha'); // 'ficha' | 'historial'
+
+    // Selección y alcance de exportación/impresión
+    const [seleccionados, setSeleccionados] = useState([]);
+    const [alcanceExportacion, setAlcanceExportacion] = useState('filtrados'); // 'filtrados' | 'pagina' | 'seleccionados'
 
     // Paginación y cantidad visible
     const [filasPorPagina, setFilasPorPagina] = useState(10);
@@ -75,7 +81,7 @@ export default function Cardex() {
     // Reinicia a la página 1 cuando cambian los filtros o el tamaño de página
     useEffect(() => {
         setPaginaActual(1);
-    }, [busqueda, filtroTipo, filasPorPagina]);
+    }, [busqueda, filtroTipo, fechaDesde, fechaHasta, filasPorPagina]);
 
     const formatearCLP = (valor) => {
         return new Intl.NumberFormat('es-CL', {
@@ -166,6 +172,7 @@ export default function Cardex() {
         const coincideTipo =
             filtroTipo === '' ||
             normalizarTexto(mov.tipo_movimiento) === normalizarTexto(filtroTipo);
+
         const termino = normalizarTexto(busqueda);
         const coincideBusqueda =
             !termino ||
@@ -175,7 +182,23 @@ export default function Cardex() {
             normalizarTexto(mov.referencia).includes(termino) ||
             normalizarTexto(formatearDetalleDoc(mov.detalle_despacho)).includes(termino) ||
             normalizarTexto(formatearDetalleDoc(mov.detalle_factura)).includes(termino);
-        return coincideTipo && coincideBusqueda;
+
+        let coincideFecha = true;
+        if (fechaDesde || fechaHasta) {
+            const fechaMov = new Date(mov.fecha);
+            if (Number.isNaN(fechaMov.getTime())) {
+                coincideFecha = false;
+            } else {
+                if (fechaDesde && fechaMov < new Date(`${fechaDesde}T00:00:00`)) {
+                    coincideFecha = false;
+                }
+                if (fechaHasta && fechaMov > new Date(`${fechaHasta}T23:59:59`)) {
+                    coincideFecha = false;
+                }
+            }
+        }
+
+        return coincideTipo && coincideBusqueda && coincideFecha;
     });
 
     const totalPaginas = Math.max(1, Math.ceil(movimientosFiltrados.length / filasPorPagina));
@@ -183,6 +206,37 @@ export default function Cardex() {
     const indiceInicio = (paginaSegura - 1) * filasPorPagina;
     const indiceFin = Math.min(indiceInicio + filasPorPagina, movimientosFiltrados.length);
     const movimientosPaginados = movimientosFiltrados.slice(indiceInicio, indiceFin);
+
+    // Movimientos que realmente se imprimirán o exportarán según el alcance elegido
+    const movimientosSeleccionadosFiltrados = movimientosFiltrados.filter((mov) =>
+        seleccionados.includes(mov.id_cardex)
+    );
+
+    const movimientosAExportar =
+        alcanceExportacion === 'pagina'
+            ? movimientosPaginados
+            : alcanceExportacion === 'seleccionados'
+            ? movimientosSeleccionadosFiltrados
+            : movimientosFiltrados;
+
+    const todosEnPaginaSeleccionados =
+        movimientosPaginados.length > 0 &&
+        movimientosPaginados.every((mov) => seleccionados.includes(mov.id_cardex));
+
+    const toggleSeleccionMovimiento = (idCardex) => {
+        setSeleccionados((prev) =>
+            prev.includes(idCardex) ? prev.filter((id) => id !== idCardex) : [...prev, idCardex]
+        );
+    };
+
+    const toggleSeleccionarPagina = () => {
+        const idsPagina = movimientosPaginados.map((mov) => mov.id_cardex);
+        if (todosEnPaginaSeleccionados) {
+            setSeleccionados((prev) => prev.filter((id) => !idsPagina.includes(id)));
+        } else {
+            setSeleccionados((prev) => Array.from(new Set([...prev, ...idsPagina])));
+        }
+    };
 
     const handleSeleccionarYVerComprobante = (mov) => {
         setMovimientoSeleccionado(mov);
@@ -192,10 +246,67 @@ export default function Cardex() {
     };
 
     const handleImprimir = (modo) => {
+        if (modo === 'historial' && movimientosAExportar.length === 0) return;
         setModoImpresion(modo);
         setTimeout(() => {
             window.print();
-        }, 100);
+        }, 150);
+    };
+
+    const handleExportarExcel = () => {
+        if (movimientosAExportar.length === 0) return;
+
+        const escaparCSV = (valor) => {
+            const texto = String(valor ?? '').replace(/"/g, '""');
+            return `"${texto}"`;
+        };
+
+        const encabezados = [
+            'ID Mov.',
+            'Fecha/Hora',
+            'Artículo',
+            'Usuario',
+            'Tipo',
+            'Referencia',
+            'Det. Despacho',
+            'Det. Factura',
+            'Cantidad',
+            'Stock Resultante',
+            'Costo Unitario (CLP)',
+            'Observación'
+        ];
+
+        const filas = movimientosAExportar.map((mov) => {
+            const cantSignada = obtenerCantidadConSigno(mov.tipo_movimiento, mov.cantidad);
+            return [
+                `#${mov.id_cardex}`,
+                formatearFechaHora(mov.fecha),
+                mov.articulo_nombre,
+                mov.usuario_nombre,
+                mov.tipo_movimiento,
+                mov.referencia,
+                formatearDetalleDoc(mov.detalle_despacho),
+                formatearDetalleDoc(mov.detalle_factura),
+                cantSignada,
+                mov.stock_resultante,
+                mov.costo_unitario,
+                mov.observacion || ''
+            ]
+                .map(escaparCSV)
+                .join(';');
+        });
+
+        const contenidoCSV = '\uFEFF' + [encabezados.map(escaparCSV).join(';'), ...filas].join('\r\n');
+        const blob = new Blob([contenidoCSV], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        const fechaArchivo = new Date().toISOString().slice(0, 10);
+        enlace.href = url;
+        enlace.setAttribute('download', `Cardex_FYAG_${fechaArchivo}.csv`);
+        document.body.appendChild(enlace);
+        enlace.click();
+        document.body.removeChild(enlace);
+        URL.revokeObjectURL(url);
     };
 
     const cantidadSignadaSeleccionada = movimientoSeleccionado
@@ -209,7 +320,7 @@ export default function Cardex() {
         <div className="container-xl mt-4 mt-md-5 mb-5">
             {/* Tarjeta Principal: Historial de Movimientos */}
             <div
-                className={`shadow-lg mb-5 ${modoImpresion === 'ficha' ? 'd-print-none' : ''}`}
+                className={`shadow-lg mb-5 ${modoImpresion === 'ficha' ? 'd-print-none' : 'fyag-print-section'}`}
                 style={{ borderRadius: '25px', overflow: 'hidden' }}
             >
                 <div
@@ -227,14 +338,35 @@ export default function Cardex() {
                             <span className="small opacity-75">Registro e historial auditable de movimientos del inventario</span>
                         </div>
                     </div>
-                    <div className="d-flex gap-2 d-print-none">
+                    <div className="d-flex flex-wrap align-items-center gap-2 d-print-none">
+                        <select
+                            aria-label="Alcance de exportación o impresión"
+                            value={alcanceExportacion}
+                            onChange={(e) => setAlcanceExportacion(e.target.value)}
+                            className="form-select form-select-sm bg-white text-dark fw-semibold rounded-pill px-3"
+                            style={{ width: 'auto', minHeight: '44px', border: 'none' }}
+                        >
+                            <option value="filtrados">Todos los filtrados ({movimientosFiltrados.length})</option>
+                            <option value="pagina">Solo página actual ({movimientosPaginados.length})</option>
+                            <option value="seleccionados">Solo seleccionados ({movimientosSeleccionadosFiltrados.length})</option>
+                        </select>
+                        <button
+                            type="button"
+                            onClick={handleExportarExcel}
+                            disabled={cargando || movimientosAExportar.length === 0}
+                            className="btn btn-light rounded-pill px-4 fw-semibold"
+                            style={{ color: '#198754', minHeight: '44px' }}
+                        >
+                            <i className="bi bi-file-earmark-excel me-2"></i> Exportar Excel
+                        </button>
                         <button
                             type="button"
                             onClick={() => handleImprimir('historial')}
+                            disabled={cargando || movimientosAExportar.length === 0}
                             className="btn btn-light rounded-pill px-4 fw-semibold"
                             style={{ color: '#2b3d52', minHeight: '44px' }}
                         >
-                            <i className="bi bi-printer me-2"></i> Imprimir Historial
+                            <i className="bi bi-file-earmark-pdf me-2"></i> Imprimir / PDF
                         </button>
                     </div>
                 </div>
@@ -248,7 +380,7 @@ export default function Cardex() {
 
                     {/* Filtros con altura táctil >= 48px (ocultos al imprimir) */}
                     <div className="row g-3 mb-4 d-print-none">
-                        <div className="col-12 col-md-8">
+                        <div className="col-12 col-md-5">
                             <input
                                 type="text"
                                 value={busqueda}
@@ -258,7 +390,7 @@ export default function Cardex() {
                                 placeholder="Buscar por ID, artículo, usuario, referencia, despacho o factura..."
                             />
                         </div>
-                        <div className="col-12 col-md-4">
+                        <div className="col-12 col-md-3">
                             <select
                                 value={filtroTipo}
                                 onChange={(e) => setFiltroTipo(e.target.value)}
@@ -274,14 +406,45 @@ export default function Cardex() {
                                 <option value="Eliminación">Eliminación</option>
                             </select>
                         </div>
+                        <div className="col-6 col-md-2">
+                            <input
+                                type="date"
+                                value={fechaDesde}
+                                onChange={(e) => setFechaDesde(e.target.value)}
+                                className="form-control bg-light border-light shadow-sm"
+                                style={{ minHeight: '48px' }}
+                                title="Fecha desde"
+                            />
+                        </div>
+                        <div className="col-6 col-md-2">
+                            <input
+                                type="date"
+                                value={fechaHasta}
+                                onChange={(e) => setFechaHasta(e.target.value)}
+                                className="form-control bg-light border-light shadow-sm"
+                                style={{ minHeight: '48px' }}
+                                title="Fecha hasta"
+                            />
+                        </div>
                     </div>
 
-                    {/* Barra superior de control: selector de cantidad por página + resumen */}
+                    {/* Barra superior de control: selección + selector de cantidad por página */}
                     <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3 d-print-none">
-                        <p className="small text-muted mb-0">
-                            <i className="bi bi-hand-index-thumb me-1"></i>
-                            Seleccione un movimiento para ver su comprobante imprimible abajo.
-                        </p>
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                            <p className="small text-muted mb-0">
+                                <i className="bi bi-hand-index-thumb me-1"></i>
+                                Seleccione una fila para ver su comprobante o marque casillas para exportar solo esos registros.
+                            </p>
+                            {seleccionados.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSeleccionados([])}
+                                    className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                                >
+                                    Limpiar selección ({seleccionados.length})
+                                </button>
+                            )}
+                        </div>
                         <div className="d-flex align-items-center gap-2">
                             <label htmlFor="selectFilasCardex" className="small text-muted fw-semibold mb-0">
                                 Mostrar:
@@ -302,12 +465,21 @@ export default function Cardex() {
                         </div>
                     </div>
 
-                    {/* VISTA ESCRITORIO Y PDF: Tabla tradicional */}
-                    <div className="d-none d-md-block d-print-block table-responsive shadow-sm rounded border">
+                    {/* VISTA ESCRITORIO (SOLO PANTALLA): Tabla paginada */}
+                    <div className="d-none d-md-block d-print-none table-responsive shadow-sm rounded border">
                         <table className="table table-hover align-middle mb-0">
                             <thead style={{ backgroundColor: '#f4f6f8', color: '#2b3d52' }}>
                                 <tr>
-                                    <th className="py-3 px-4">ID Mov.</th>
+                                    <th className="py-3 ps-3 text-center" style={{ width: '42px' }}>
+                                        <input
+                                            type="checkbox"
+                                            className="form-check-input"
+                                            checked={todosEnPaginaSeleccionados}
+                                            onChange={toggleSeleccionarPagina}
+                                            title="Seleccionar todos en esta página"
+                                        />
+                                    </th>
+                                    <th className="py-3">ID Mov.</th>
                                     <th className="py-3">Fecha/Hora</th>
                                     <th className="py-3">Artículo</th>
                                     <th className="py-3">Usuario</th>
@@ -323,13 +495,13 @@ export default function Cardex() {
                             <tbody>
                                 {cargando ? (
                                     <tr>
-                                        <td colSpan="11" className="text-center py-4 text-muted">
+                                        <td colSpan="12" className="text-center py-4 text-muted">
                                             Cargando movimientos del Cardex...
                                         </td>
                                     </tr>
                                 ) : movimientosPaginados.length === 0 ? (
                                     <tr>
-                                        <td colSpan="11" className="text-center py-4 text-muted">
+                                        <td colSpan="12" className="text-center py-4 text-muted">
                                             {errorCarga
                                                 ? 'No hay datos disponibles por un error de conexión o autenticación.'
                                                 : 'No se encontraron movimientos con los filtros aplicados.'}
@@ -340,6 +512,7 @@ export default function Cardex() {
                                         const estaSeleccionado =
                                             movimientoSeleccionado &&
                                             movimientoSeleccionado.id_cardex === mov.id_cardex;
+                                        const marcado = seleccionados.includes(mov.id_cardex);
                                         const estilo = obtenerEstiloTipo(mov.tipo_movimiento);
                                         const cantSignada = obtenerCantidadConSigno(mov.tipo_movimiento, mov.cantidad);
 
@@ -350,7 +523,19 @@ export default function Cardex() {
                                                 className={estaSeleccionado ? 'table-active' : ''}
                                                 style={{ cursor: 'pointer' }}
                                             >
-                                                <td className="px-4 fw-semibold text-muted">#{mov.id_cardex}</td>
+                                                <td
+                                                    className="ps-3 text-center"
+                                                    onClick={(e) => e.stopPropagation()}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        className="form-check-input"
+                                                        checked={marcado}
+                                                        onChange={() => toggleSeleccionMovimiento(mov.id_cardex)}
+                                                        aria-label={`Seleccionar movimiento #${mov.id_cardex}`}
+                                                    />
+                                                </td>
+                                                <td className="fw-semibold text-muted">#{mov.id_cardex}</td>
                                                 <td className="small text-muted">{formatearFechaHora(mov.fecha)}</td>
                                                 <td className="fw-semibold">{mov.articulo_nombre}</td>
                                                 <td className="small">{mov.usuario_nombre}</td>
@@ -382,6 +567,61 @@ export default function Cardex() {
                         </table>
                     </div>
 
+                    {/* VISTA EXCLUSIVA DE IMPRESIÓN / PDF: SEGÚN EL ALCANCE ELEGIDO */}
+                    <div className="d-none d-print-block fyag-print-table-wrapper">
+                        <div className="mb-2 small text-muted">
+                            Movimientos impresos: <strong>{movimientosAExportar.length}</strong>
+                            {alcanceExportacion === 'pagina'
+                                ? ` · Página ${paginaSegura}`
+                                : alcanceExportacion === 'seleccionados'
+                                ? ' · Selección manual'
+                                : ' · Todos los filtrados'}
+                            {filtroTipo ? ` · Tipo: ${filtroTipo}` : ''}
+                            {fechaDesde ? ` · Desde: ${fechaDesde}` : ''}
+                            {fechaHasta ? ` · Hasta: ${fechaHasta}` : ''}
+                            {busqueda ? ` · Búsqueda: "${busqueda}"` : ''}
+                        </div>
+                        <table className="table table-bordered table-sm align-middle mb-0 fyag-print-table">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Fecha/Hora</th>
+                                    <th>Artículo</th>
+                                    <th>Usuario</th>
+                                    <th>Tipo</th>
+                                    <th>Referencia</th>
+                                    <th>Despacho</th>
+                                    <th>Factura</th>
+                                    <th className="text-center">Cant.</th>
+                                    <th className="text-center">Stock</th>
+                                    <th className="text-end">Costo Unit.</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {movimientosAExportar.map((mov) => {
+                                    const cantSignada = obtenerCantidadConSigno(mov.tipo_movimiento, mov.cantidad);
+                                    return (
+                                        <tr key={`print-${mov.id_cardex}`}>
+                                            <td>#{mov.id_cardex}</td>
+                                            <td>{formatearFechaHora(mov.fecha)}</td>
+                                            <td>{mov.articulo_nombre}</td>
+                                            <td>{mov.usuario_nombre}</td>
+                                            <td>{mov.tipo_movimiento}</td>
+                                            <td>{mov.referencia}</td>
+                                            <td>{formatearDetalleDoc(mov.detalle_despacho)}</td>
+                                            <td>{formatearDetalleDoc(mov.detalle_factura)}</td>
+                                            <td className="text-center fw-bold">
+                                                {cantSignada > 0 ? `+${cantSignada}` : cantSignada}
+                                            </td>
+                                            <td className="text-center">{mov.stock_resultante}</td>
+                                            <td className="text-end">{formatearCLP(mov.costo_unitario)}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+
                     {/* VISTA MÓVIL: Tarjetas (Cards) legibles con botones >= 48px */}
                     <div className="d-block d-md-none d-print-none">
                         {cargando ? (
@@ -400,6 +640,7 @@ export default function Cardex() {
                                     const estaSeleccionado =
                                         movimientoSeleccionado &&
                                         movimientoSeleccionado.id_cardex === mov.id_cardex;
+                                    const marcado = seleccionados.includes(mov.id_cardex);
                                     const estilo = obtenerEstiloTipo(mov.tipo_movimiento);
                                     const cantSignada = obtenerCantidadConSigno(mov.tipo_movimiento, mov.cantidad);
 
@@ -416,13 +657,22 @@ export default function Cardex() {
                                         >
                                             <div className="card-body p-3">
                                                 <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
-                                                    <div>
-                                                        <span className="text-muted small fw-semibold d-block">
-                                                            #{mov.id_cardex} · {formatearFechaHora(mov.fecha)}
-                                                        </span>
-                                                        <h6 className="fw-bold mb-0 mt-1" style={{ color: '#2b3d52' }}>
-                                                            {mov.articulo_nombre}
-                                                        </h6>
+                                                    <div className="d-flex align-items-start gap-2">
+                                                        <input
+                                                            type="checkbox"
+                                                            className="form-check-input mt-1"
+                                                            checked={marcado}
+                                                            onChange={() => toggleSeleccionMovimiento(mov.id_cardex)}
+                                                            aria-label={`Seleccionar movimiento #${mov.id_cardex}`}
+                                                        />
+                                                        <div>
+                                                            <span className="text-muted small fw-semibold d-block">
+                                                                #{mov.id_cardex} · {formatearFechaHora(mov.fecha)}
+                                                            </span>
+                                                            <h6 className="fw-bold mb-0 mt-1" style={{ color: '#2b3d52' }}>
+                                                                {mov.articulo_nombre}
+                                                            </h6>
+                                                        </div>
                                                     </div>
                                                     <span className={`badge ${estilo.claseBadge} px-2 py-2 rounded-pill flex-shrink-0`}>
                                                         <i className={`bi ${estilo.icono} me-1`}></i>
@@ -518,7 +768,7 @@ export default function Cardex() {
             {movimientoSeleccionado && (
                 <div
                     ref={comprobanteRef}
-                    className={`shadow-lg bg-white border ${modoImpresion === 'historial' ? 'd-print-none' : ''}`}
+                    className={`shadow-lg bg-white border ${modoImpresion === 'historial' ? 'd-print-none' : 'fyag-print-section'}`}
                     style={{ borderRadius: '25px', overflow: 'hidden', maxWidth: '900px', margin: '0 auto' }}
                 >
                     {/* Cabecera limpia del Comprobante */}

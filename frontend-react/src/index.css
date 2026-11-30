@@ -326,3 +326,71 @@ html.fyag-resaltar-enlaces button {
   outline: 2px solid #f59e0b !important;
   outline-offset: 2px;
 }
+
+/* =========================================================
+   ESTILOS DE IMPRESIÓN / EXPORTACIÓN PDF (Sin cortes)
+   ========================================================= */
+
+@media print {
+  @page {
+    size: landscape;
+    margin: 10mm;
+  }
+
+  body {
+    background-color: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .fyag-sidebar,
+  .fyag-sidebar-backdrop,
+  .fyag-a11y-widget,
+  .fyag-help-widget {
+    display: none !important;
+  }
+
+  .fyag-main-content {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  .fyag-print-section,
+  .fyag-main-content .shadow-lg {
+    overflow: visible !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+  }
+
+  .fyag-print-table-wrapper {
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .fyag-print-table {
+    width: 100% !important;
+    table-layout: auto !important;
+    border-collapse: collapse !important;
+    font-size: 9px !important;
+  }
+
+  .fyag-print-table thead {
+    display: table-header-group;
+  }
+
+  .fyag-print-table th,
+  .fyag-print-table td {
+    padding: 4px 5px !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    vertical-align: top !important;
+  }
+
+  .fyag-print-table tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+}
