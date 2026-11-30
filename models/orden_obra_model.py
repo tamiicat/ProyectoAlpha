@@ -814,7 +814,7 @@ def listar_movimientos_cardex() -> List[Dict[str, Any]]:
 
 
 def listar_solicitudes_sql() -> List[Dict[str, Any]]:
-    """Consulta solicitudes y su detalle desde 'solicitud_articulo' y 'detalle_solicitud'."""
+    """Consulta solicitudes agrupadas con su lista de 'detalles' desde 'solicitud_articulo'."""
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -827,17 +827,36 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
             cols_sol = {str(r[0]) for r in cursor.fetchall()}
 
             if "estado" in cols_sol:
-                expr_estado = "COALESCE(NULLIF(TRIM(s.estado), ''), 'PENDIENTE')"
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado::text), ''), 'PENDIENTE')"
             elif "estado_solicitud" in cols_sol:
-                expr_estado = "COALESCE(NULLIF(TRIM(s.estado_solicitud), ''), 'PENDIENTE')"
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado_solicitud::text), ''), 'PENDIENTE')"
             else:
                 expr_estado = "'PENDIENTE'"
 
+            for col_obs in (
+                "comentarios",
+                "comentario",
+                "observaciones",
+                "observacion",
+                "detalle",
+                "justificacion",
+                "motivo",
+            ):
+                if col_obs in cols_sol:
+                    expr_obs = f"COALESCE(s.{col_obs}::text, '')"
+                    break
+            else:
+                expr_obs = "''"
+
+            expr_fecha = "s.fecha" if "fecha" in cols_sol else "NULL"
+
             cursor.execute(
                 f"""
-                SELECT s.id_solicitud, s.id_usuario, s.id_obra, s.fecha, s.comentarios,
+                SELECT s.id_solicitud, s.id_usuario, s.id_obra, {expr_fecha} AS fecha,
+                       {expr_obs} AS obs_texto,
                        {expr_estado} AS estado,
-                       ds.id_detalle, ds.id_articulo, ds.cantidad, a.nombre
+                       ds.id_detalle, ds.id_articulo, ds.cantidad,
+                       a.nombre, a.codigo_de_barras
                 FROM solicitud_articulo s
                 LEFT JOIN detalle_solicitud ds ON ds.id_solicitud = s.id_solicitud
                 LEFT JOIN articulo a ON a.id_articulo = ds.id_articulo
@@ -845,23 +864,51 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
                 """
             )
             rows = cursor.fetchall()
-            return [
-                {
-                    "id": r[0],
-                    "id_solicitud": r[0],
-                    "id_usuario": r[1],
-                    "id_obra": r[2],
-                    "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3]),
-                    "comentarios": r[4] or "",
-                    "observacion": r[4] or "",
-                    "estado": str(r[5] or "PENDIENTE").upper(),
-                    "id_detalle": r[6],
-                    "id_articulo": r[7],
-                    "cantidad": r[8],
-                    "articulo": r[9],
-                }
-                for r in rows
-            ]
+
+            agrupadas: Dict[int, Dict[str, Any]] = {}
+            orden_ids: List[int] = []
+
+            for r in rows:
+                id_sol = int(r[0])
+                fecha_iso = (
+                    r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3] or "")
+                )
+                obs_txt = r[4] or ""
+                estado_txt = str(r[5] or "PENDIENTE").upper()
+
+                if id_sol not in agrupadas:
+                    orden_ids.append(id_sol)
+                    agrupadas[id_sol] = {
+                        "id": id_sol,
+                        "id_solicitud": id_sol,
+                        "id_usuario": r[1],
+                        "id_obra": r[2],
+                        "fecha": fecha_iso,
+                        "comentarios": obs_txt,
+                        "observacion": obs_txt,
+                        "estado": estado_txt,
+                        "id_detalle": r[6],
+                        "id_articulo": r[7],
+                        "cantidad": r[8],
+                        "articulo": r[9],
+                        "sku": r[10] or (f"ART-{r[7]}" if r[7] is not None else ""),
+                        "detalles": [],
+                        "items": [],
+                    }
+
+                if r[6] is not None or r[7] is not None:
+                    detalle_item = {
+                        "id_detalle": r[6],
+                        "id_articulo": r[7],
+                        "cantidad": r[8],
+                        "articulo": r[9],
+                        "nombre": r[9],
+                        "sku": r[10] or (f"ART-{r[7]}" if r[7] is not None else ""),
+                    }
+                    agrupadas[id_sol]["detalles"].append(detalle_item)
+                    agrupadas[id_sol]["items"].append(detalle_item)
+
+            return [agrupadas[sid] for sid in orden_ids]
     except Exception:
         return []
 
@@ -937,13 +984,37 @@ def crear_solicitud_sql(
         with transaction.atomic():
             with connection.cursor() as cursor:
                 _set_pg_usuario_sesion(cursor, id_usuario)
+
                 cursor.execute(
                     """
-                    INSERT INTO solicitud_articulo (id_usuario, id_obra, fecha, comentarios)
-                    VALUES (%s, %s, NOW(), %s)
-                    RETURNING id_solicitud;
-                    """,
-                    [int(id_usuario), int(id_obra_int), obs_str[:500]],
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'solicitud_articulo';
+                    """
+                )
+                cols_sol = {str(r[0]) for r in cursor.fetchall()}
+
+                candidatos_sol: Dict[str, Any] = {
+                    "id_usuario": int(id_usuario),
+                    "id_obra": int(id_obra_int),
+                    "fecha": datetime.now(timezone.utc),
+                    "comentarios": obs_str[:500],
+                    "comentario": obs_str[:500],
+                    "observaciones": obs_str[:500],
+                    "observacion": obs_str[:500],
+                    "detalle": obs_str[:500],
+                    "justificacion": obs_str[:500],
+                    "motivo": obs_str[:500],
+                }
+                cols_insert = [
+                    k for k, v in candidatos_sol.items() if k in cols_sol and v is not None
+                ]
+                vals_insert = [candidatos_sol[k] for k in cols_insert]
+                placeholders = ", ".join(["%s"] * len(cols_insert))
+
+                cursor.execute(
+                    f"INSERT INTO solicitud_articulo ({', '.join(cols_insert)}) VALUES ({placeholders}) RETURNING id_solicitud;",
+                    vals_insert,
                 )
                 id_solicitud = int(cursor.fetchone()[0])
 

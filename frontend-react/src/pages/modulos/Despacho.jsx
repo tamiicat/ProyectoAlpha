@@ -147,8 +147,16 @@ export default function Despacho() {
     const handleCambiarEstado = async (nuevoEstado) => {
         if (!despacho) return;
         setAviso(null);
-        if (nuevoEstado === 'anulado') {
-            const confirmar = window.confirm(`¿Seguro que deseas anular el Despacho #${String(despacho.id_despacho).padStart(3, '0')}?`);
+
+        const codigoDespacho = `#${String(despacho.id_despacho).padStart(3, '0')}`;
+        const mensajesConfirmacion = {
+            anulado: `¿Seguro que deseas anular el Despacho ${codigoDespacho}?`,
+            despachado: `¿Seguro que deseas marcar como despachado el Despacho ${codigoDespacho}?`,
+            entregado: `¿Seguro que deseas confirmar la entrega del Despacho ${codigoDespacho}?`
+        };
+
+        if (mensajesConfirmacion[nuevoEstado]) {
+            const confirmar = window.confirm(mensajesConfirmacion[nuevoEstado]);
             if (!confirmar) return;
         }
 
@@ -160,7 +168,7 @@ export default function Despacho() {
             await cargarCatalogosYDespachos(despacho.id_despacho);
             setAviso({
                 tipo: 'success',
-                mensaje: `Estado del Despacho #${String(despacho.id_despacho).padStart(3, '0')} actualizado a "${nuevoEstado}".`
+                mensaje: `Estado del Despacho ${codigoDespacho} actualizado a "${nuevoEstado}".`
             });
         } catch (err) {
             setAviso({

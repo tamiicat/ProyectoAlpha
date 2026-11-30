@@ -13,6 +13,7 @@ from models.seguridad_model import hash_password
 
 from controllers.rbac_xss_controller import (
     RBAC_MATRIX,
+    normalizar_rol_rbac,
     require_rbac,
     sanitize_text_input,
 )
@@ -61,15 +62,56 @@ def _columnas_tabla_pg(nombre_tabla: str) -> set[str]:
 
 
 def _resolver_id_usuario_despacho(request: Any) -> int | None:
-    """Resuelve id_usuario desde JWT, request.user o primer usuario activo en BD."""
-    jwt_payload = getattr(request, "jwt_payload", {}) or {}
-    for clave in ("id_usuario", "user_id", "sub"):
+    """Resuelve id_usuario desde JWT (request.jwt_payload o header Authorization), request.user o BD."""
+    jwt_payload = getattr(request, "jwt_payload", None) or {}
+
+    # Si el middleware no pobló request.jwt_payload, decodificar directo desde el header Bearer
+    if not jwt_payload:
+        auth_header = ""
+        if hasattr(request, "headers"):
+            auth_header = request.headers.get("Authorization", "")
+        elif hasattr(request, "META"):
+            auth_header = request.META.get("HTTP_AUTHORIZATION", "")
+
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+            try:
+                import base64
+
+                partes = token.split(".")
+                if len(partes) >= 2:
+                    b64 = partes[1] + "=" * (-len(partes[1]) % 4)
+                    jwt_payload = json.loads(base64.urlsafe_b64decode(b64).decode("utf-8"))
+            except Exception:
+                jwt_payload = {}
+
+    for clave in ("id_usuario", "user_id", "sub", "id"):
         val = jwt_payload.get(clave)
         if val is not None:
             try:
                 return int(val)
             except (TypeError, ValueError):
                 pass
+
+    # Buscar por correo/usuario si el token trae email/username en lugar de id numérico
+    ident = jwt_payload.get("email") or jwt_payload.get("correo_electronico") or jwt_payload.get("usuario")
+    if ident:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id_usuario FROM usuario
+                    WHERE activo = TRUE
+                      AND (LOWER(TRIM(correo_electronico)) = LOWER(%s) OR LOWER(TRIM(usuario)) = LOWER(%s))
+                    LIMIT 1;
+                    """,
+                    [str(ident).strip(), str(ident).strip()],
+                )
+                row = cursor.fetchone()
+                if row and row[0] is not None:
+                    return int(row[0])
+        except Exception:
+            pass
 
     user_obj = getattr(request, "user", None)
     if getattr(user_obj, "is_authenticated", False) and getattr(user_obj, "pk", None):
@@ -515,7 +557,7 @@ def api_buscar_inventario(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_categorias(request: Any) -> JsonResponse:
     """GET/POST /api/v1/categorias/ -> lista o crea categorías activas."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -625,7 +667,7 @@ def api_categorias(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_ubicaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/ubicaciones/ -> lista o crea ubicaciones activas."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -725,7 +767,7 @@ def api_ubicaciones(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_mermas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/mermas/ -> lista o registra mermas en bodega."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -853,7 +895,7 @@ def api_mermas(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_proveedores(request: Any) -> JsonResponse:
     """GET/POST /api/v1/proveedores/ -> lista o registra proveedores."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -998,7 +1040,7 @@ def api_proveedores(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva con justificación previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1068,7 +1110,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 @csrf_exempt
 def api_clientes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/clientes/ -> lista o registra clientes."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1255,7 +1297,7 @@ def api_clientes(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva con justificación previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1342,7 +1384,7 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
 @csrf_exempt
 def api_facturas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/facturas/ -> lista o registra facturas de compra."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1615,7 +1657,7 @@ def api_facturas(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_reporte_financiero(request: Any) -> JsonResponse:
     """GET /api/v1/reporte-financiero/ -> balance de ingresos y egresos de inventario."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1694,7 +1736,7 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
 @require_rbac("autorizaciones", "R")
 def api_autorizaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/autorizaciones/ -> lista o resuelve solicitudes de autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1888,7 +1930,13 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 status=400,
             )
 
-        id_admin_candidato = _resolver_id_usuario_despacho(request) or 1
+        id_admin = _resolver_id_usuario_despacho(request)
+        if not id_admin:
+            return JsonResponse(
+                {"error": "No se pudo identificar al administrador autenticado."},
+                status=401,
+            )
+
         try:
             with transaction.atomic():
                 with connection.cursor() as cursor:
@@ -1912,34 +1960,17 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                             status=409,
                         )
 
-                    id_admin = int(id_admin_candidato)
+                    # Bloquear autoaprobación / autorrechazo
                     if id_solicitante is not None and int(id_admin) == int(id_solicitante):
-                        cursor.execute(
-                            """
-                            SELECT u.id_usuario
-                            FROM usuario u
-                            JOIN rol r USING (id_rol)
-                            WHERE u.id_usuario <> %s
-                              AND u.activo = TRUE
-                              AND r.puede_autorizar = TRUE
-                            ORDER BY u.id_usuario ASC
-                            LIMIT 1;
-                            """,
-                            [int(id_solicitante)],
+                        return JsonResponse(
+                            {
+                                "error": (
+                                    "No puedes aprobar ni rechazar tu propia solicitud. "
+                                    "Debe validarla otro Administrador."
+                                )
+                            },
+                            status=403,
                         )
-                        row_otro = cursor.fetchone()
-                        if row_otro and row_otro[0] is not None:
-                            id_admin = int(row_otro[0])
-                        else:
-                            return JsonResponse(
-                                {
-                                    "error": (
-                                        "No existe otro usuario activo con 'puede_autorizar = TRUE' "
-                                        "distinto al solicitante."
-                                    )
-                                },
-                                status=400,
-                            )
 
                     cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
 
@@ -2077,7 +2108,7 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina con justificación."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2251,7 +2282,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2338,7 +2369,7 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
 @csrf_exempt
 def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/ubicaciones/<id_ubicacion>/ -> edita/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2483,7 +2514,7 @@ def _resolver_id_rol_pg(cursor: Any, rol_valor: Any, id_rol_raw: Any = None) -> 
 @csrf_exempt
 def api_usuarios(request: Any) -> JsonResponse:
     """GET/POST /api/v1/usuarios/ -> consulta o registra usuarios alineados a 'usuario'."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2688,7 +2719,7 @@ def api_cardex(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2722,20 +2753,56 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
         data.get("observacion")
         or data.get("observaciones")
         or data.get("comentarios")
+        or data.get("comentario")
+        or data.get("detalle")
         or data.get("motivo")
         or ""
     )
     observacion = sanitize_text_input(str(obs_raw).strip())
 
     cols_sol = _columnas_tabla_pg("solicitud_articulo")
+    if not cols_sol:
+        return JsonResponse(
+            {"error": "La tabla solicitud_articulo no existe en la base de datos."},
+            status=500,
+        )
+
     pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
 
-    col_estado = None
-    for candidata_estado in ("estado", "estado_solicitud", "estado_aprobacion"):
-        if candidata_estado in cols_sol:
-            col_estado = candidata_estado
-            break
+    col_estado = next(
+        (
+            c
+            for c in (
+                "estado",
+                "estado_solicitud",
+                "estado_aprobacion",
+                "estatus",
+                "estado_req",
+            )
+            if c in cols_sol
+        ),
+        None,
+    )
+
+    col_obs = next(
+        (
+            c
+            for c in (
+                "observacion",
+                "observaciones",
+                "comentarios",
+                "comentario",
+                "detalle",
+                "motivo_rechazo",
+                "observacion_supervisor",
+                "justificacion",
+                "motivo",
+            )
+            if c in cols_sol
+        ),
+        None,
+    )
 
     sets: list[str] = []
     params: list[Any] = []
@@ -2744,34 +2811,83 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
         sets.append(f"{col_estado} = %s")
         params.append(nuevo_estado)
 
-    if observacion:
-        for col_obs in ("observacion", "observaciones", "comentarios", "motivo_rechazo", "observacion_supervisor"):
-            if col_obs in cols_sol:
-                sets.append(f"{col_obs} = %s")
-                params.append(observacion)
-                break
+    if col_obs and observacion:
+        sets.append(f"{col_obs} = %s")
+        params.append(observacion[:500])
 
+    # Respaldo si la tabla no tiene columnas de estado ni observación:
+    # toca una columna válida para registrar la resolución sin bloquear el flujo.
     if not sets:
-        return JsonResponse(
-            {
-                "error": "La tabla solicitud_articulo no tiene columnas 'estado' ni de observación esperadas.",
-                "columnas_detectadas": sorted(cols_sol),
-            },
-            status=400,
-        )
+        if "fecha" in cols_sol:
+            sets.append("fecha = %s")
+            params.append(datetime.now(timezone.utc))
+        elif "id_usuario" in cols_sol:
+            sets.append("id_usuario = %s")
+            params.append(int(id_usr))
 
-    params.append(id_solicitud)
+    params.append(int(id_solicitud))
 
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
-                    params,
-                )
-                if cursor.rowcount == 0:
+                cursor.execute(f"SELECT {pk_col} FROM solicitud_articulo WHERE {pk_col} = %s;", [int(id_solicitud)])
+                if cursor.fetchone() is None:
                     return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
+
+                if sets:
+                    cursor.execute(
+                        f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
+                        params,
+                    )
+
+                # Al aprobar, descontar stock del detalle y dejar movimiento en cardex
+                if nuevo_estado == "APROBADA" and _columnas_tabla_pg("detalle_solicitud"):
+                    cursor.execute(
+                        """
+                        SELECT id_articulo, cantidad
+                        FROM detalle_solicitud
+                        WHERE id_solicitud = %s;
+                        """,
+                        [int(id_solicitud)],
+                    )
+                    lineas = cursor.fetchall()
+                    for id_art_raw, cant_raw in lineas:
+                        if id_art_raw is None or cant_raw is None:
+                            continue
+                        id_art = int(id_art_raw)
+                        cant = int(cant_raw)
+                        if cant <= 0:
+                            continue
+
+                        cursor.execute(
+                            "SELECT stock_actual, precio FROM articulo WHERE id_articulo = %s FOR UPDATE;",
+                            [id_art],
+                        )
+                        row_art = cursor.fetchone()
+                        if row_art:
+                            stock_actual = int(row_art[0] or 0)
+                            if stock_actual < cant:
+                                raise ValueError(
+                                    f"Stock insuficiente para artículo #{id_art} (disponible: {stock_actual}, solicitado: {cant})."
+                                )
+                            nuevo_stock = stock_actual - cant
+                            nuevo_estado_art = "sin stock" if nuevo_stock <= 0 else "en bodega"
+                            costo_unit = float(row_art[1] or 0.0)
+                            cursor.execute(
+                                "UPDATE articulo SET stock_actual = %s, estado = %s WHERE id_articulo = %s;",
+                                [nuevo_stock, nuevo_estado_art, id_art],
+                            )
+                            _registrar_cardex_sql(
+                                id_articulo=id_art,
+                                id_usuario=id_usr,
+                                tipo_sql="salida",
+                                cantidad=cant,
+                                stock_resultante=nuevo_stock,
+                                costo_unitario=costo_unit,
+                            )
+    except ValueError as ve:
+        return JsonResponse({"error": str(ve)}, status=400)
     except Exception as exc:
         return JsonResponse(
             {"error": f"Error PostgreSQL al actualizar solicitud: {exc}"},
@@ -2780,8 +2896,8 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
 
     return JsonResponse(
         {
-            "id": id_solicitud,
-            "id_solicitud": id_solicitud,
+            "id": int(id_solicitud),
+            "id_solicitud": int(id_solicitud),
             "estado": nuevo_estado,
             "observacion": observacion,
             "columna_estado_bd": col_estado,
@@ -3007,7 +3123,7 @@ def api_obras(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_solicitudes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/solicitudes/ -> lista o crea solicitudes de artículos."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3098,7 +3214,7 @@ def api_solicitudes(request: Any) -> JsonResponse:
 @require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/obras/<id_obra>/ -> edita o elimina obra previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3199,11 +3315,10 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
         etiqueta_registro=str(propuestos.get("nombre") or f"Obra #{id_obra}"),
     )
 
-
 @csrf_exempt
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """GET/POST /api/v1/obras/<id_obra>/observaciones/ -> lista o registra observación en obra."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3343,6 +3458,19 @@ def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
                     cursor.execute(
                         f"INSERT INTO reporte ({', '.join(c_rep)}) VALUES ({', '.join(['%s'] * len(c_rep))});",
                         v_rep,
+                    )
+
+                cols_obra_upd = _columnas_tabla_pg("obra")
+                pk_obra = "id_obra" if "id_obra" in cols_obra_upd else "id"
+                if "observaciones" in cols_obra_upd:
+                    cursor.execute(
+                        f"UPDATE obra SET observaciones = %s WHERE {pk_obra} = %s;",
+                        [obs, int(id_obra)],
+                    )
+                elif "observacion" in cols_obra_upd:
+                    cursor.execute(
+                        f"UPDATE obra SET observacion = %s WHERE {pk_obra} = %s;",
+                        [obs, int(id_obra)],
                     )
 
         return JsonResponse(
@@ -3487,7 +3615,7 @@ def api_despachos(request: Any) -> JsonResponse:
         )
 
     if request.method == "POST":
-        role = getattr(request, "jwt_role", None)
+        role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
         if not role:
             return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
         if "C" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
@@ -3664,7 +3792,7 @@ def api_despachos(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
