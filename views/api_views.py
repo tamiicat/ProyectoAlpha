@@ -102,6 +102,14 @@ def _extraer_justificacion(data: dict[str, Any]) -> str:
     return ""
 
 
+def _normalizar_accion_enum(accion: str) -> str:
+    """Normaliza la acción al enum accion_autorizacion ('modificar' o 'eliminar')."""
+    acc = sanitize_text_input(str(accion or "").strip()).lower()
+    if acc in ("eliminar", "eliminacion", "borrar", "delete"):
+        return "eliminar"
+    return "modificar"
+
+
 def _encolar_autorizacion_supabase(
     request: Any,
     tabla_afectada: str,
@@ -121,7 +129,7 @@ def _encolar_autorizacion_supabase(
 
     id_solicitante = _resolver_id_usuario_despacho(request) or 1
     tabla_norm = tabla_afectada.strip().lower()
-    accion_norm = accion.strip().upper()  # 'MODIFICACION' o 'ELIMINACION'
+    accion_norm = _normalizar_accion_enum(accion)
     just_limpia = sanitize_text_input(justificacion.strip())[:500]
 
     payload_json = {
@@ -220,7 +228,7 @@ def _ejecutar_cambio_autorizado(
 ) -> None:
     """Ejecuta en Supabase la modificación o eliminación aprobada por el Administrador."""
     tabla = tabla_afectada.strip().lower()
-    acc = accion.strip().upper()
+    acc = _normalizar_accion_enum(accion)
     id_registro = datos.get("id_registro") or datos.get("id")
 
     pk_map = {
@@ -238,7 +246,7 @@ def _ejecutar_cambio_autorizado(
     pk_col = datos.get("pk_col") or pk_map[tabla]
     cols_validas = _columnas_tabla_pg(tabla)
 
-    if acc in ("ELIMINACION", "ELIMINAR", "DELETE"):
+    if acc == "eliminar":
         if "activo" in cols_validas:
             cursor.execute(
                 f"UPDATE {tabla} SET activo = FALSE WHERE {pk_col} = %s;",
@@ -1732,7 +1740,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                         COALESCE(NULLIF(TRIM(CONCAT(u.nombres, ' ', u.apellidos)), ''), u.usuario, 'Usuario #' || a.id_solicitante) AS solicitante,
                         a.id_autorizador,
                         a.tabla_afectada,
-                        a.accion,
+                        a.accion::text,
                         a.motivo,
                         a.justificacion,
                         a.datos_propuestos,
@@ -1822,7 +1830,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
                     cursor.execute(
                         """
-                        SELECT tabla_afectada, accion, datos_propuestos, estado::text
+                        SELECT tabla_afectada, accion::text, datos_propuestos, estado::text
                         FROM autorizacion
                         WHERE id_autorizacion = %s
                         FOR UPDATE;
@@ -1876,6 +1884,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             return JsonResponse({"error": f"Error al procesar autorización: {exc}"}, status=500)
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
+
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "C")
@@ -1944,6 +1953,7 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
         {"mensaje": "Sincronización batch completada.", "resumen": resumen}, status=207
     )
 
+
 @csrf_exempt
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina con justificación."""
@@ -1984,7 +1994,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
                 tabla_afectada="articulo",
                 pk_col=pk_col,
                 id_registro=id_articulo,
-                accion="ELIMINACION",
+                accion="eliminar",
                 justificacion=justificacion,
                 datos_propuestos={"activo": False},
                 etiqueta_registro=f"Artículo #{id_articulo}",
@@ -2084,7 +2094,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
             tabla_afectada="articulo",
             pk_col=pk_col,
             id_registro=id_articulo,
-            accion="MODIFICACION",
+            accion="modificar",
             justificacion=justificacion,
             datos_propuestos=candidatos,
             etiqueta_registro=candidatos.get("nombre", f"Artículo #{id_articulo}"),
