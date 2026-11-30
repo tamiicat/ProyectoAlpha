@@ -1800,12 +1800,6 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             return JsonResponse({"error": f"Error al listar autorizaciones: {exc}"}, status=500)
 
     if request.method == "POST":
-        if role != "ADMIN_TI":
-            return JsonResponse(
-                {"error": "Solo el Administrador (ADMIN_TI) puede validar solicitudes."},
-                status=403,
-            )
-
         try:
             data = json.loads(request.body.decode("utf-8") or "{}")
         except json.JSONDecodeError:
@@ -1815,6 +1809,71 @@ def api_autorizaciones(request: Any) -> JsonResponse:
         estado_nuevo = sanitize_text_input(
             str(data.get("estado", data.get("accion", ""))).strip()
         ).lower()
+
+        # 1) Si NO viene id_autorizacion pero sí viene tabla_afectada/modulo + justificacion,
+        # el modal está CREANDO una solicitud nueva (ej. desde Gestión de Obras):
+        if not id_aut and (data.get("tabla_afectada") or data.get("modulo")):
+            tabla_req = sanitize_text_input(
+                str(data.get("tabla_afectada") or data.get("modulo") or "").strip()
+            ).lower()
+            if tabla_req in ("obras", "gestion_obras", "obras_mantencion"):
+                tabla_req = "obra"
+            elif tabla_req in ("inventario", "articulos", "inventario_bodega"):
+                tabla_req = "articulo"
+
+            pk_map = {
+                "obra": "id_obra",
+                "articulo": "id_articulo",
+                "proveedor": "id_proveedor",
+                "cliente": "id_cliente",
+                "categoria": "id_categoria",
+                "ubicacion": "id_ubicacion",
+                "usuario": "id_usuario",
+            }
+            pk_col = pk_map.get(tabla_req, f"id_{tabla_req}")
+            datos_prop = (
+                data.get("datos_propuestos")
+                if isinstance(data.get("datos_propuestos"), dict)
+                else {}
+            )
+            id_reg = (
+                data.get("id_registro")
+                or data.get("id_obra")
+                or data.get("id_articulo")
+                or datos_prop.get("id_registro")
+                or datos_prop.get(pk_col)
+                or datos_prop.get("id")
+            )
+            just_req = _extraer_justificacion(data)
+            acc_req = str(data.get("accion") or data.get("tipo_accion") or "modificar")
+
+            if not id_reg:
+                return JsonResponse(
+                    {"error": "Falta el identificador del registro a modificar/eliminar."},
+                    status=400,
+                )
+
+            return _encolar_autorizacion_supabase(
+                request=request,
+                tabla_afectada=tabla_req,
+                pk_col=pk_col,
+                id_registro=int(id_reg),
+                accion=acc_req,
+                justificacion=just_req,
+                datos_propuestos=datos_prop,
+                etiqueta_registro=str(
+                    data.get("etiqueta")
+                    or datos_prop.get("nombre")
+                    or f"{tabla_req.capitalize()} #{id_reg}"
+                ),
+            )
+
+        # 2) Flujo de aprobación/rechazo (solo ADMIN_TI):
+        if role != "ADMIN_TI":
+            return JsonResponse(
+                {"error": "Solo el Administrador (ADMIN_TI) puede validar solicitudes."},
+                status=403,
+            )
 
         if not id_aut or estado_nuevo not in ("aprobada", "rechazada"):
             return JsonResponse(
