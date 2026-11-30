@@ -117,7 +117,7 @@ export default function Login() {
 
         const usuarioLimpio = formData.usuario.trim();
         if (!usuarioLimpio || !formData.contrasena) {
-            setAviso({ tipo: 'danger', mensaje: 'Debe ingresar su correo y contraseña.' });
+            setAviso({ tipo: 'danger', mensaje: 'Debe ingresar su correo o usuario y contraseña.' });
             return;
         }
 
@@ -129,6 +129,7 @@ export default function Login() {
                 method: 'POST',
                 body: JSON.stringify({
                     email: usuarioLimpio,
+                    usuario: usuarioLimpio,
                     password: formData.contrasena,
                     device_id: 'web_fyag'
                 })
@@ -136,13 +137,16 @@ export default function Login() {
 
             const accessToken = data.access_token ?? data.token ?? data.access ?? null;
             const payloadJWT = accessToken ? decodificarJWT(accessToken) : {};
-            const rolCrudo = data.role ?? data.rol ?? payloadJWT.role ?? payloadJWT.rol ?? 'ADMIN_TI';
+            const userInfo = data.user ?? {};
+            const rolCrudo =
+                data.role ?? data.rol ?? userInfo.rol ?? payloadJWT.role ?? payloadJWT.rol ?? 'ADMIN_TI';
 
             const sesionBackend = {
-                id_usuario: data.user_id ?? payloadJWT.user_id ?? payloadJWT.sub ?? null,
-                usuario: usuarioLimpio,
-                nombres: data.nombres ?? usuarioLimpio.split('@')[0],
-                apellidos: data.apellidos ?? '',
+                id_usuario:
+                    data.user_id ?? userInfo.id_usuario ?? payloadJWT.user_id ?? payloadJWT.sub ?? null,
+                usuario: userInfo.usuario ?? usuarioLimpio,
+                nombres: data.nombres ?? userInfo.nombres ?? usuarioLimpio.split('@')[0],
+                apellidos: data.apellidos ?? userInfo.apellidos ?? '',
                 rol_backend: rolCrudo,
                 rol: formatearNombreRol(rolCrudo),
                 token: accessToken,

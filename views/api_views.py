@@ -9,9 +9,11 @@ from typing import Any
 from django.db import connection, transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from models.seguridad_model import hash_password
 
 from controllers.rbac_xss_controller import (
     RBAC_MATRIX,
+    normalizar_rol_rbac,
     require_rbac,
     sanitize_text_input,
 )
@@ -514,7 +516,7 @@ def api_buscar_inventario(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_categorias(request: Any) -> JsonResponse:
     """GET/POST /api/v1/categorias/ -> lista o crea categorías activas."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -624,7 +626,7 @@ def api_categorias(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_ubicaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/ubicaciones/ -> lista o crea ubicaciones activas."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -724,7 +726,7 @@ def api_ubicaciones(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_mermas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/mermas/ -> lista o registra mermas en bodega."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -852,7 +854,7 @@ def api_mermas(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_proveedores(request: Any) -> JsonResponse:
     """GET/POST /api/v1/proveedores/ -> lista o registra proveedores."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -997,7 +999,7 @@ def api_proveedores(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/proveedores/<id_proveedor>/ -> edita o desactiva con justificación previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1067,7 +1069,7 @@ def api_proveedor_detalle(request: Any, id_proveedor: int) -> JsonResponse:
 @csrf_exempt
 def api_clientes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/clientes/ -> lista o registra clientes."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1254,7 +1256,7 @@ def api_clientes(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/clientes/<id_cliente>/ -> edita o desactiva con justificación previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1341,7 +1343,7 @@ def api_cliente_detalle(request: Any, id_cliente: int) -> JsonResponse:
 @csrf_exempt
 def api_facturas(request: Any) -> JsonResponse:
     """GET/POST /api/v1/facturas/ -> lista o registra facturas de compra."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1614,7 +1616,7 @@ def api_facturas(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_reporte_financiero(request: Any) -> JsonResponse:
     """GET /api/v1/reporte-financiero/ -> balance de ingresos y egresos de inventario."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -1693,7 +1695,7 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
 @require_rbac("autorizaciones", "R")
 def api_autorizaciones(request: Any) -> JsonResponse:
     """GET/POST /api/v1/autorizaciones/ -> lista o resuelve solicitudes de autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2076,7 +2078,7 @@ def api_sincronizar_offline(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/inventario/items/<id_articulo>/ -> actualiza o elimina con justificación."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2250,7 +2252,7 @@ def api_articulo_detalle(request: Any, id_articulo: int) -> JsonResponse:
 @csrf_exempt
 def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/categorias/<id_categoria>/ -> edita/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2337,7 +2339,7 @@ def api_categoria_detalle(request: Any, id_categoria: int) -> JsonResponse:
 @csrf_exempt
 def api_ubicacion_detalle(request: Any, id_ubicacion: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/ubicaciones/<id_ubicacion>/ -> edita/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2482,7 +2484,7 @@ def _resolver_id_rol_pg(cursor: Any, rol_valor: Any, id_rol_raw: Any = None) -> 
 @csrf_exempt
 def api_usuarios(request: Any) -> JsonResponse:
     """GET/POST /api/v1/usuarios/ -> consulta o registra usuarios alineados a 'usuario'."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2567,6 +2569,8 @@ def api_usuarios(request: Any) -> JsonResponse:
         except json.JSONDecodeError:
             return JsonResponse({"error": "JSON inválido."}, status=400)
 
+        from models.seguridad_model import hash_password
+
         nombres = sanitize_text_input(
             str(data.get("nombres", data.get("nombre", ""))).strip()
         )
@@ -2585,7 +2589,18 @@ def api_usuarios(request: Any) -> JsonResponse:
             str(data.get("rol", data.get("role", ""))).strip()
         ).upper()
         id_rol_raw = data.get("id_rol")
-        password_hash = str(data.get("password_hash", "")).strip() or "pendiente_hash"
+
+        password_plana = str(data.get("password") or data.get("contrasena") or "").strip()
+        password_hash_raw = str(data.get("password_hash", "")).strip()
+        if password_plana:
+            password_hash = hash_password(password_plana)
+        elif password_hash_raw and password_hash_raw != "pendiente_hash":
+            password_hash = password_hash_raw
+        else:
+            return JsonResponse(
+                {"error": "Debe ingresar una contraseña válida para el usuario."},
+                status=400,
+            )
 
         if not email or not nombres:
             return JsonResponse(
@@ -2674,7 +2689,7 @@ def api_cardex(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
     """PATCH/PUT /api/v1/solicitudes/<id_solicitud>/ -> aprueba o rechaza una solicitud."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -2993,7 +3008,7 @@ def api_obras(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_solicitudes(request: Any) -> JsonResponse:
     """GET/POST /api/v1/solicitudes/ -> lista o crea solicitudes de artículos."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3084,7 +3099,7 @@ def api_solicitudes(request: Any) -> JsonResponse:
 @require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/obras/<id_obra>/ -> edita o elimina obra previa autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3189,7 +3204,7 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
 @csrf_exempt
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """GET/POST /api/v1/obras/<id_obra>/observaciones/ -> lista o registra observación en obra."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
@@ -3473,7 +3488,7 @@ def api_despachos(request: Any) -> JsonResponse:
         )
 
     if request.method == "POST":
-        role = getattr(request, "jwt_role", None)
+        role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
         if not role:
             return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
         if "C" not in RBAC_MATRIX.get(role, {}).get("inventario_bodega", set()):
@@ -3650,7 +3665,7 @@ def api_despachos(request: Any) -> JsonResponse:
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
     """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza/desactiva o encola autorización."""
-    role = getattr(request, "jwt_role", None)
+    role = normalizar_rol_rbac(getattr(request, "jwt_role", None))
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
