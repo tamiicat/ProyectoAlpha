@@ -2938,22 +2938,68 @@ def api_solicitudes(request: Any) -> JsonResponse:
 @csrf_exempt
 @require_rbac("obras_mantencion", "U")
 def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
-    """PUT/PATCH /api/v1/obras/<id_obra>/ -> edita o desactiva una obra."""
-    if request.method not in ("PUT", "PATCH"):
+    """PUT/PATCH/DELETE /api/v1/obras/<id_obra>/ -> edita o elimina obra previa autorización."""
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    if request.method not in ("PUT", "PATCH", "DELETE"):
         return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    permiso_requerido = "D" if request.method == "DELETE" else "U"
+    if permiso_requerido not in RBAC_MATRIX.get(role, {}).get("obras_mantencion", set()):
+        return JsonResponse(
+            {
+                "error": (
+                    f"Acceso denegado para rol '{role}' en módulo 'obras_mantencion' "
+                    f"({permiso_requerido})."
+                )
+            },
+            status=403,
+        )
 
     try:
         data = json.loads(request.body.decode("utf-8") or "{}")
     except json.JSONDecodeError:
-        return JsonResponse({"error": "JSON inválido."}, status=400)
+        data = {}
 
-    role = getattr(request, "jwt_role", None)
+    if not isinstance(data, dict):
+        data = {}
+
+    justificacion = _extraer_justificacion(data)
+    if not justificacion or len(justificacion) < 5:
+        return JsonResponse(
+            {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
+            status=400,
+        )
+
     cols_obra = _columnas_tabla_pg("obra")
     pk_col = "id_obra" if "id_obra" in cols_obra else "id"
-    id_usr = _resolver_id_usuario_despacho(request) or 1
 
-    updates: list[str] = []
-    params: list[Any] = []
+    # Detectar eliminación (DELETE o desactivación lógica vía PATCH/PUT con activo=False)
+    solo_desactivar = (
+        request.method in ("PUT", "PATCH")
+        and "activo" in data
+        and data.get("activo") is False
+        and not any(
+            k in data
+            for k in ("id_usuario", "id_cliente", "nombre", "tipo", "estado", "fecha_inicio", "fecha_termino")
+        )
+    )
+    es_eliminacion = request.method == "DELETE" or solo_desactivar
+
+    if es_eliminacion:
+        return _encolar_autorizacion_supabase(
+            request=request,
+            tabla_afectada="obra",
+            pk_col=pk_col,
+            id_registro=id_obra,
+            accion="eliminar",
+            justificacion=justificacion,
+            datos_propuestos={"activo": False},
+            etiqueta_registro=f"Obra #{id_obra}",
+        )
+
     propuestos: dict[str, Any] = {}
     for campo in (
         "id_usuario",
@@ -2969,38 +3015,30 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
             val = data[campo]
             if val == "" and campo in ("fecha_inicio", "fecha_termino"):
                 val = None
-            updates.append(f"{campo} = %s")
-            params.append(val)
+            elif campo in ("id_usuario", "id_cliente") and val not in (None, ""):
+                try:
+                    val = int(val)
+                except (TypeError, ValueError):
+                    return JsonResponse({"error": f"{campo} debe ser entero."}, status=400)
+            elif campo == "activo":
+                val = bool(val)
+            elif isinstance(val, str):
+                val = sanitize_text_input(val.strip())
             propuestos[campo] = val
 
-    if not updates:
-        return JsonResponse({"id_obra": id_obra}, status=200)
+    if not propuestos:
+        return JsonResponse({"error": "No hay campos válidos para actualizar."}, status=400)
 
-    justificacion_upd = _extraer_justificacion(data)
-    if justificacion_upd and role != "ADMIN_TI":
-        return _encolar_autorizacion_supabase(
-            request=request,
-            tabla_afectada="obra",
-            pk_col=pk_col,
-            id_registro=id_obra,
-            accion="MODIFICACION",
-            justificacion=justificacion_upd,
-            datos_propuestos=propuestos,
-            etiqueta_registro=str(propuestos.get("nombre") or f"Obra #{id_obra}"),
-        )
-
-    params.append(id_obra)
-    try:
-        with transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE obra SET {', '.join(updates)} WHERE {pk_col} = %s;",
-                    params,
-                )
-        return JsonResponse({"id_obra": id_obra, "actualizado": True}, status=200)
-    except Exception as exc:
-        return JsonResponse({"error": f"Error PostgreSQL al actualizar obra: {exc}"}, status=500)
+    return _encolar_autorizacion_supabase(
+        request=request,
+        tabla_afectada="obra",
+        pk_col=pk_col,
+        id_registro=id_obra,
+        accion="modificar",
+        justificacion=justificacion,
+        datos_propuestos=propuestos,
+        etiqueta_registro=str(propuestos.get("nombre") or f"Obra #{id_obra}"),
+    )
 
 
 @csrf_exempt
