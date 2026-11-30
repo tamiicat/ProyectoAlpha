@@ -6,10 +6,10 @@ import { ModalJustificacionObraStyle } from "../../components/ModalJustificacion
 
 const ROLES_CATALOGO = [
     { id_rol: 1, codigo: 'ADMIN_TI', nombre: 'Administrador' },
-    { id_rol: 2, codigo: 'BODEGUERO', nombre: 'Bodeguero' },
-    { id_rol: 3, codigo: 'TECNICO', nombre: 'Técnico' },
-    { id_rol: 4, codigo: 'FINANZAS', nombre: 'Finanzas' },
-    { id_rol: 5, codigo: 'SUPERVISOR_OBRAS', nombre: 'Supervisor' }
+    { id_rol: 2, codigo: 'FINANZAS', nombre: 'Finanzas' },
+    { id_rol: 3, codigo: 'BODEGUERO', nombre: 'Bodeguero' },
+    { id_rol: 4, codigo: 'TECNICO', nombre: 'Técnico' },
+    { id_rol: 5, codigo: 'SUPERVISOR_OBRAS', nombre: 'Supervisor de Obras' }
 ];
 
 export default function GestionUsuarios() {
@@ -37,9 +37,9 @@ export default function GestionUsuarios() {
         if (typeof rolCrudo === 'number') return rolCrudo;
         const texto = String(rolCrudo || '').toUpperCase();
         if (texto.includes('ADMIN')) return 1;
-        if (texto.includes('BODEG')) return 2;
-        if (texto.includes('TECNIC')) return 3;
-        if (texto.includes('FINANZ')) return 4;
+        if (texto.includes('FINANZ')) return 2;
+        if (texto.includes('BODEG')) return 3;
+        if (texto.includes('TECNIC')) return 4;
         if (texto.includes('SUPERVIS')) return 5;
         return 1;
     };
