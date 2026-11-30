@@ -2817,6 +2817,40 @@ def api_obras(request: Any) -> JsonResponse:
                         )
                         mapa_usuarios[uid] = str(nombre_u)
 
+                mapa_observaciones: dict[Any, list[str]] = {}
+                obs_cargadas = False
+                for tabla_obs in ("observacion_obra", "obra_observacion"):
+                    if _columnas_tabla_pg(tabla_obs):
+                        cursor.execute(f"SELECT * FROM {tabla_obs} ORDER BY 1 DESC;")
+                        o_cols = [c[0] for c in cursor.description] if cursor.description else []
+                        for r in cursor.fetchall():
+                            orec = dict(zip(o_cols, r))
+                            oid = orec.get("id_obra")
+                            txt_obs = str(
+                                orec.get("observacion")
+                                or orec.get("observaciones")
+                                or orec.get("detalle")
+                                or ""
+                            ).strip()
+                            if oid is not None and txt_obs:
+                                mapa_observaciones.setdefault(oid, []).append(txt_obs)
+                        obs_cargadas = True
+                        break
+
+                if not obs_cargadas and _columnas_tabla_pg("reporte"):
+                    cursor.execute(
+                        """
+                        SELECT id_obra, observaciones
+                        FROM reporte
+                        WHERE observaciones IS NOT NULL AND TRIM(observaciones) <> ''
+                        ORDER BY id_reporte DESC;
+                        """
+                    )
+                    for r in cursor.fetchall():
+                        oid, txt_obs = r[0], str(r[1] or "").strip()
+                        if oid is not None and txt_obs:
+                            mapa_observaciones.setdefault(oid, []).append(txt_obs)
+
                 cursor.execute(f"SELECT * FROM obra ORDER BY {pk_col} DESC;")
                 filas = cursor.fetchall()
                 headers = [c[0] for c in cursor.description] if cursor.description else []
@@ -2834,6 +2868,8 @@ def api_obras(request: Any) -> JsonResponse:
                         or rec.get("codigo")
                         or f"Obra #{oid}"
                     )
+                    obs_obra = mapa_observaciones.get(oid, [])
+                    obs_texto = obs_obra[0] if obs_obra else (rec.get("observacion") or "")
                     obras.append(
                         {
                             "id": oid,
@@ -2844,7 +2880,8 @@ def api_obras(request: Any) -> JsonResponse:
                             "tipo": rec.get("tipo") or rec.get("tipo_obra") or "instalación",
                             "estado": rec.get("estado") or "pendiente",
                             "porcentaje_avance": rec.get("porcentaje_avance", 0),
-                            "observacion": rec.get("observacion") or "",
+                            "observacion": obs_texto,
+                            "observaciones": obs_obra,
                             "id_cliente": cid,
                             "cliente_nombre": mapa_clientes.get(cid, "Sin cliente"),
                             "id_usuario": uid,
@@ -2940,7 +2977,6 @@ def api_obras(request: Any) -> JsonResponse:
             return JsonResponse({"error": f"Error PostgreSQL al crear obra: {exc}"}, status=500)
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
-
 
 @csrf_exempt
 def api_solicitudes(request: Any) -> JsonResponse:
