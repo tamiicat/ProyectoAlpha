@@ -2,6 +2,7 @@
 
 from datetime import date
 import json
+from datetime import date, datetime, timezone
 import unicodedata
 from typing import Any
 
@@ -3138,10 +3139,20 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
 
 
 @csrf_exempt
-@require_rbac("obras_mantencion", "C")
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """GET/POST /api/v1/obras/<id_obra>/observaciones/ -> lista o registra observación en obra."""
+    role = getattr(request, "jwt_role", None)
+    if not role:
+        return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
+
+    perms_obra = RBAC_MATRIX.get(role, {}).get("obras_mantencion", set())
+
     if request.method == "GET":
+        if "R" not in perms_obra and "C" not in perms_obra:
+            return JsonResponse(
+                {"error": f"Acceso denegado para rol '{role}' en 'obras_mantencion' (R)."},
+                status=403,
+            )
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -3185,6 +3196,12 @@ def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
 
     if request.method != "POST":
         return JsonResponse({"error": "Método no permitido."}, status=405)
+
+    if "C" not in perms_obra:
+        return JsonResponse(
+            {"error": f"Acceso denegado para rol '{role}' en 'obras_mantencion' (C)."},
+            status=403,
+        )
 
     try:
         data = json.loads(request.body.decode("utf-8") or "{}")
