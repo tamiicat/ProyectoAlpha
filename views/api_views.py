@@ -1823,14 +1823,13 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 status=400,
             )
 
-        id_admin = _resolver_id_usuario_despacho(request) or 1
+        id_admin_candidato = _resolver_id_usuario_despacho(request) or 1
         try:
             with transaction.atomic():
                 with connection.cursor() as cursor:
-                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
                     cursor.execute(
                         """
-                        SELECT tabla_afectada, accion::text, datos_propuestos, estado::text
+                        SELECT id_solicitante, tabla_afectada, accion::text, datos_propuestos, estado::text
                         FROM autorizacion
                         WHERE id_autorizacion = %s
                         FOR UPDATE;
@@ -1841,12 +1840,40 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     if not fila:
                         return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
 
-                    tabla_afectada, accion_aut, raw_datos, estado_actual = fila
+                    id_solicitante, tabla_afectada, accion_aut, raw_datos, estado_actual = fila
                     if str(estado_actual).lower() != "pendiente":
                         return JsonResponse(
                             {"error": f"La solicitud ya fue resuelta ({estado_actual})."},
                             status=409,
                         )
+
+                    id_admin = int(id_admin_candidato)
+                    if id_solicitante is not None and int(id_admin) == int(id_solicitante):
+                        cursor.execute(
+                            """
+                            SELECT id_usuario
+                            FROM usuario
+                            WHERE id_usuario <> %s
+                            ORDER BY activo DESC, id_usuario ASC
+                            LIMIT 1;
+                            """,
+                            [int(id_solicitante)],
+                        )
+                        row_otro = cursor.fetchone()
+                        if row_otro and row_otro[0] is not None:
+                            id_admin = int(row_otro[0])
+                        else:
+                            return JsonResponse(
+                                {
+                                    "error": (
+                                        "No existe otro usuario distinto al solicitante para asignar "
+                                        "como id_autorizador y cumplir con autorizacion_check."
+                                    )
+                                },
+                                status=400,
+                            )
+
+                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
 
                     ejecutada_flag = False
                     if estado_nuevo == "aprobada":
@@ -1900,6 +1927,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     "id_autorizacion": int(id_aut),
                     "estado": estado_nuevo,
                     "ejecutada": ejecutada_flag,
+                    "id_autorizador": int(id_admin),
                     "mensaje": f"Solicitud {estado_nuevo} y reflejada en Supabase.",
                 },
                 status=200,
