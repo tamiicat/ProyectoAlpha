@@ -827,15 +827,33 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
             cols_sol = {str(r[0]) for r in cursor.fetchall()}
 
             if "estado" in cols_sol:
-                expr_estado = "COALESCE(NULLIF(TRIM(s.estado), ''), 'PENDIENTE')"
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado::text), ''), 'PENDIENTE')"
             elif "estado_solicitud" in cols_sol:
-                expr_estado = "COALESCE(NULLIF(TRIM(s.estado_solicitud), ''), 'PENDIENTE')"
+                expr_estado = "COALESCE(NULLIF(TRIM(s.estado_solicitud::text), ''), 'PENDIENTE')"
             else:
                 expr_estado = "'PENDIENTE'"
 
+            for col_obs in (
+                "comentarios",
+                "comentario",
+                "observaciones",
+                "observacion",
+                "detalle",
+                "justificacion",
+                "motivo",
+            ):
+                if col_obs in cols_sol:
+                    expr_obs = f"COALESCE(s.{col_obs}::text, '')"
+                    break
+            else:
+                expr_obs = "''"
+
+            expr_fecha = "s.fecha" if "fecha" in cols_sol else "NULL"
+
             cursor.execute(
                 f"""
-                SELECT s.id_solicitud, s.id_usuario, s.id_obra, s.fecha, s.comentarios,
+                SELECT s.id_solicitud, s.id_usuario, s.id_obra, {expr_fecha} AS fecha,
+                       {expr_obs} AS obs_texto,
                        {expr_estado} AS estado,
                        ds.id_detalle, ds.id_articulo, ds.cantidad, a.nombre
                 FROM solicitud_articulo s
@@ -851,7 +869,7 @@ def listar_solicitudes_sql() -> List[Dict[str, Any]]:
                     "id_solicitud": r[0],
                     "id_usuario": r[1],
                     "id_obra": r[2],
-                    "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3]),
+                    "fecha": r[3].isoformat() if hasattr(r[3], "isoformat") else str(r[3] or ""),
                     "comentarios": r[4] or "",
                     "observacion": r[4] or "",
                     "estado": str(r[5] or "PENDIENTE").upper(),
@@ -937,13 +955,37 @@ def crear_solicitud_sql(
         with transaction.atomic():
             with connection.cursor() as cursor:
                 _set_pg_usuario_sesion(cursor, id_usuario)
+
                 cursor.execute(
                     """
-                    INSERT INTO solicitud_articulo (id_usuario, id_obra, fecha, comentarios)
-                    VALUES (%s, %s, NOW(), %s)
-                    RETURNING id_solicitud;
-                    """,
-                    [int(id_usuario), int(id_obra_int), obs_str[:500]],
+                    SELECT column_name
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'solicitud_articulo';
+                    """
+                )
+                cols_sol = {str(r[0]) for r in cursor.fetchall()}
+
+                candidatos_sol: Dict[str, Any] = {
+                    "id_usuario": int(id_usuario),
+                    "id_obra": int(id_obra_int),
+                    "fecha": datetime.now(timezone.utc),
+                    "comentarios": obs_str[:500],
+                    "comentario": obs_str[:500],
+                    "observaciones": obs_str[:500],
+                    "observacion": obs_str[:500],
+                    "detalle": obs_str[:500],
+                    "justificacion": obs_str[:500],
+                    "motivo": obs_str[:500],
+                }
+                cols_insert = [
+                    k for k, v in candidatos_sol.items() if k in cols_sol and v is not None
+                ]
+                vals_insert = [candidatos_sol[k] for k in cols_insert]
+                placeholders = ", ".join(["%s"] * len(cols_insert))
+
+                cursor.execute(
+                    f"INSERT INTO solicitud_articulo ({', '.join(cols_insert)}) VALUES ({placeholders}) RETURNING id_solicitud;",
+                    vals_insert,
                 )
                 id_solicitud = int(cursor.fetchone()[0])
 
