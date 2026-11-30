@@ -1889,7 +1889,13 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                 status=400,
             )
 
-        id_admin_candidato = _resolver_id_usuario_despacho(request) or 1
+        id_admin = _resolver_id_usuario_despacho(request)
+        if not id_admin:
+            return JsonResponse(
+                {"error": "No se pudo identificar al administrador autenticado."},
+                status=401,
+            )
+
         try:
             with transaction.atomic():
                 with connection.cursor() as cursor:
@@ -1913,34 +1919,17 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                             status=409,
                         )
 
-                    id_admin = int(id_admin_candidato)
+                    # Bloquear autoaprobación / autorrechazo
                     if id_solicitante is not None and int(id_admin) == int(id_solicitante):
-                        cursor.execute(
-                            """
-                            SELECT u.id_usuario
-                            FROM usuario u
-                            JOIN rol r USING (id_rol)
-                            WHERE u.id_usuario <> %s
-                              AND u.activo = TRUE
-                              AND r.puede_autorizar = TRUE
-                            ORDER BY u.id_usuario ASC
-                            LIMIT 1;
-                            """,
-                            [int(id_solicitante)],
+                        return JsonResponse(
+                            {
+                                "error": (
+                                    "No puedes aprobar ni rechazar tu propia solicitud. "
+                                    "Debe validarla otro Administrador."
+                                )
+                            },
+                            status=403,
                         )
-                        row_otro = cursor.fetchone()
-                        if row_otro and row_otro[0] is not None:
-                            id_admin = int(row_otro[0])
-                        else:
-                            return JsonResponse(
-                                {
-                                    "error": (
-                                        "No existe otro usuario activo con 'puede_autorizar = TRUE' "
-                                        "distinto al solicitante."
-                                    )
-                                },
-                                status=400,
-                            )
 
                     cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
 
