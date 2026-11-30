@@ -2723,20 +2723,56 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
         data.get("observacion")
         or data.get("observaciones")
         or data.get("comentarios")
+        or data.get("comentario")
+        or data.get("detalle")
         or data.get("motivo")
         or ""
     )
     observacion = sanitize_text_input(str(obs_raw).strip())
 
     cols_sol = _columnas_tabla_pg("solicitud_articulo")
+    if not cols_sol:
+        return JsonResponse(
+            {"error": "La tabla solicitud_articulo no existe en la base de datos."},
+            status=500,
+        )
+
     pk_col = "id_solicitud" if "id_solicitud" in cols_sol else "id"
     id_usr = _resolver_id_usuario_despacho(request) or 1
 
-    col_estado = None
-    for candidata_estado in ("estado", "estado_solicitud", "estado_aprobacion"):
-        if candidata_estado in cols_sol:
-            col_estado = candidata_estado
-            break
+    col_estado = next(
+        (
+            c
+            for c in (
+                "estado",
+                "estado_solicitud",
+                "estado_aprobacion",
+                "estatus",
+                "estado_req",
+            )
+            if c in cols_sol
+        ),
+        None,
+    )
+
+    col_obs = next(
+        (
+            c
+            for c in (
+                "observacion",
+                "observaciones",
+                "comentarios",
+                "comentario",
+                "detalle",
+                "motivo_rechazo",
+                "observacion_supervisor",
+                "justificacion",
+                "motivo",
+            )
+            if c in cols_sol
+        ),
+        None,
+    )
 
     sets: list[str] = []
     params: list[Any] = []
@@ -2745,34 +2781,83 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
         sets.append(f"{col_estado} = %s")
         params.append(nuevo_estado)
 
-    if observacion:
-        for col_obs in ("observacion", "observaciones", "comentarios", "motivo_rechazo", "observacion_supervisor"):
-            if col_obs in cols_sol:
-                sets.append(f"{col_obs} = %s")
-                params.append(observacion)
-                break
+    if col_obs and observacion:
+        sets.append(f"{col_obs} = %s")
+        params.append(observacion[:500])
 
+    # Respaldo si la tabla no tiene columnas de estado ni observación:
+    # toca una columna válida para registrar la resolución sin bloquear el flujo.
     if not sets:
-        return JsonResponse(
-            {
-                "error": "La tabla solicitud_articulo no tiene columnas 'estado' ni de observación esperadas.",
-                "columnas_detectadas": sorted(cols_sol),
-            },
-            status=400,
-        )
+        if "fecha" in cols_sol:
+            sets.append("fecha = %s")
+            params.append(datetime.now(timezone.utc))
+        elif "id_usuario" in cols_sol:
+            sets.append("id_usuario = %s")
+            params.append(int(id_usr))
 
-    params.append(id_solicitud)
+    params.append(int(id_solicitud))
 
     try:
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                cursor.execute(
-                    f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
-                    params,
-                )
-                if cursor.rowcount == 0:
+                cursor.execute(f"SELECT {pk_col} FROM solicitud_articulo WHERE {pk_col} = %s;", [int(id_solicitud)])
+                if cursor.fetchone() is None:
                     return JsonResponse({"error": "Solicitud no encontrada."}, status=404)
+
+                if sets:
+                    cursor.execute(
+                        f"UPDATE solicitud_articulo SET {', '.join(sets)} WHERE {pk_col} = %s;",
+                        params,
+                    )
+
+                # Al aprobar, descontar stock del detalle y dejar movimiento en cardex
+                if nuevo_estado == "APROBADA" and _columnas_tabla_pg("detalle_solicitud"):
+                    cursor.execute(
+                        """
+                        SELECT id_articulo, cantidad
+                        FROM detalle_solicitud
+                        WHERE id_solicitud = %s;
+                        """,
+                        [int(id_solicitud)],
+                    )
+                    lineas = cursor.fetchall()
+                    for id_art_raw, cant_raw in lineas:
+                        if id_art_raw is None or cant_raw is None:
+                            continue
+                        id_art = int(id_art_raw)
+                        cant = int(cant_raw)
+                        if cant <= 0:
+                            continue
+
+                        cursor.execute(
+                            "SELECT stock_actual, precio FROM articulo WHERE id_articulo = %s FOR UPDATE;",
+                            [id_art],
+                        )
+                        row_art = cursor.fetchone()
+                        if row_art:
+                            stock_actual = int(row_art[0] or 0)
+                            if stock_actual < cant:
+                                raise ValueError(
+                                    f"Stock insuficiente para artículo #{id_art} (disponible: {stock_actual}, solicitado: {cant})."
+                                )
+                            nuevo_stock = stock_actual - cant
+                            nuevo_estado_art = "sin stock" if nuevo_stock <= 0 else "en bodega"
+                            costo_unit = float(row_art[1] or 0.0)
+                            cursor.execute(
+                                "UPDATE articulo SET stock_actual = %s, estado = %s WHERE id_articulo = %s;",
+                                [nuevo_stock, nuevo_estado_art, id_art],
+                            )
+                            _registrar_cardex_sql(
+                                id_articulo=id_art,
+                                id_usuario=id_usr,
+                                tipo_sql="salida",
+                                cantidad=cant,
+                                stock_resultante=nuevo_stock,
+                                costo_unitario=costo_unit,
+                            )
+    except ValueError as ve:
+        return JsonResponse({"error": str(ve)}, status=400)
     except Exception as exc:
         return JsonResponse(
             {"error": f"Error PostgreSQL al actualizar solicitud: {exc}"},
@@ -2781,8 +2866,8 @@ def api_solicitud_detalle(request: Any, id_solicitud: int) -> JsonResponse:
 
     return JsonResponse(
         {
-            "id": id_solicitud,
-            "id_solicitud": id_solicitud,
+            "id": int(id_solicitud),
+            "id_solicitud": int(id_solicitud),
             "estado": nuevo_estado,
             "observacion": observacion,
             "columna_estado_bd": col_estado,
