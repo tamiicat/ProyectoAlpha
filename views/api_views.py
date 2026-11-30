@@ -1705,7 +1705,6 @@ def api_reporte_financiero(request: Any) -> JsonResponse:
         status=200,
     )
 
-
 @csrf_exempt
 @require_rbac("autorizaciones", "R")
 def api_autorizaciones(request: Any) -> JsonResponse:
@@ -1851,10 +1850,13 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     if id_solicitante is not None and int(id_admin) == int(id_solicitante):
                         cursor.execute(
                             """
-                            SELECT id_usuario
-                            FROM usuario
-                            WHERE id_usuario <> %s
-                            ORDER BY activo DESC, id_usuario ASC
+                            SELECT u.id_usuario
+                            FROM usuario u
+                            JOIN rol r USING (id_rol)
+                            WHERE u.id_usuario <> %s
+                              AND u.activo = TRUE
+                              AND r.puede_autorizar = TRUE
+                            ORDER BY u.id_usuario ASC
                             LIMIT 1;
                             """,
                             [int(id_solicitante)],
@@ -1866,8 +1868,8 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                             return JsonResponse(
                                 {
                                     "error": (
-                                        "No existe otro usuario distinto al solicitante para asignar "
-                                        "como id_autorizador y cumplir con autorizacion_check."
+                                        "No existe otro usuario activo con 'puede_autorizar = TRUE' "
+                                        "distinto al solicitante."
                                     )
                                 },
                                 status=400,
