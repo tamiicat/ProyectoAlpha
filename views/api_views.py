@@ -1718,7 +1718,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
         where_sql = ""
         params: list[Any] = []
         if estado_filtro in ("pendiente", "aprobada", "rechazada"):
-            where_sql = "WHERE LOWER(a.estado) = %s"
+            where_sql = "WHERE LOWER(a.estado::text) = %s"
             params.append(estado_filtro)
 
         try:
@@ -1736,7 +1736,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                         a.motivo,
                         a.justificacion,
                         a.datos_propuestos,
-                        a.estado,
+                        a.estado::text,
                         a.ejecutada,
                         a.fecha_solicitud,
                         a.fecha_resolucion
@@ -1744,7 +1744,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     LEFT JOIN usuario u ON u.id_usuario = a.id_solicitante
                     {where_sql}
                     ORDER BY
-                        CASE WHEN LOWER(a.estado) = 'pendiente' THEN 0 ELSE 1 END,
+                        CASE WHEN LOWER(a.estado::text) = 'pendiente' THEN 0 ELSE 1 END,
                         a.id_autorizacion DESC;
                     """,
                     params,
@@ -1822,7 +1822,7 @@ def api_autorizaciones(request: Any) -> JsonResponse:
                     cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_admin)])
                     cursor.execute(
                         """
-                        SELECT tabla_afectada, accion, datos_propuestos, estado
+                        SELECT tabla_afectada, accion, datos_propuestos, estado::text
                         FROM autorizacion
                         WHERE id_autorizacion = %s
                         FOR UPDATE;
@@ -1876,7 +1876,6 @@ def api_autorizaciones(request: Any) -> JsonResponse:
             return JsonResponse({"error": f"Error al procesar autorización: {exc}"}, status=500)
 
     return JsonResponse({"error": "Método no permitido."}, status=405)
-
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "C")
