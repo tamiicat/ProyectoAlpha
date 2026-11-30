@@ -3274,7 +3274,6 @@ def api_obra_detalle(request: Any, id_obra: int) -> JsonResponse:
         etiqueta_registro=str(propuestos.get("nombre") or f"Obra #{id_obra}"),
     )
 
-
 @csrf_exempt
 def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
     """GET/POST /api/v1/obras/<id_obra>/observaciones/ -> lista o registra observación en obra."""
@@ -3418,6 +3417,19 @@ def api_obra_observaciones(request: Any, id_obra: int) -> JsonResponse:
                     cursor.execute(
                         f"INSERT INTO reporte ({', '.join(c_rep)}) VALUES ({', '.join(['%s'] * len(c_rep))});",
                         v_rep,
+                    )
+
+                cols_obra_upd = _columnas_tabla_pg("obra")
+                pk_obra = "id_obra" if "id_obra" in cols_obra_upd else "id"
+                if "observaciones" in cols_obra_upd:
+                    cursor.execute(
+                        f"UPDATE obra SET observaciones = %s WHERE {pk_obra} = %s;",
+                        [obs, int(id_obra)],
+                    )
+                elif "observacion" in cols_obra_upd:
+                    cursor.execute(
+                        f"UPDATE obra SET observacion = %s WHERE {pk_obra} = %s;",
+                        [obs, int(id_obra)],
                     )
 
         return JsonResponse(
