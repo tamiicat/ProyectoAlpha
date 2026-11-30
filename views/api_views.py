@@ -2868,8 +2868,20 @@ def api_obras(request: Any) -> JsonResponse:
                         or rec.get("codigo")
                         or f"Obra #{oid}"
                     )
-                    obs_obra = mapa_observaciones.get(oid, [])
-                    obs_texto = obs_obra[0] if obs_obra else (rec.get("observacion") or "")
+
+                    obs_raw_lista = mapa_observaciones.get(oid, [])
+                    obs_limpias: list[str] = []
+                    for item_obs in obs_raw_lista:
+                        txt = str(item_obs or "").strip()
+                        if txt and txt not in obs_limpias:
+                            obs_limpias.append(txt)
+
+                    obs_texto = (
+                        obs_limpias[0]
+                        if obs_limpias
+                        else str(rec.get("observacion") or "").strip()
+                    )
+
                     obras.append(
                         {
                             "id": oid,
@@ -2881,7 +2893,7 @@ def api_obras(request: Any) -> JsonResponse:
                             "estado": rec.get("estado") or "pendiente",
                             "porcentaje_avance": rec.get("porcentaje_avance", 0),
                             "observacion": obs_texto,
-                            "observaciones": obs_obra,
+                            "observaciones": obs_limpias,
                             "id_cliente": cid,
                             "cliente_nombre": mapa_clientes.get(cid, "Sin cliente"),
                             "id_usuario": uid,
