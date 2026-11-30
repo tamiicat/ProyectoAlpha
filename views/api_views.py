@@ -1850,26 +1850,50 @@ def api_autorizaciones(request: Any) -> JsonResponse:
 
                     ejecutada_flag = False
                     if estado_nuevo == "aprobada":
+                        # 1) Resuelve la solicitud sin marcar ejecutada=TRUE todavía
+                        cursor.execute(
+                            """
+                            UPDATE autorizacion
+                            SET estado = 'aprobada',
+                                id_autorizador = %s,
+                                fecha_resolucion = CURRENT_DATE
+                            WHERE id_autorizacion = %s;
+                            """,
+                            [int(id_admin), int(id_aut)],
+                        )
+
                         if isinstance(raw_datos, dict):
                             datos_dict = raw_datos
                         elif isinstance(raw_datos, str) and raw_datos.strip():
                             datos_dict = json.loads(raw_datos)
                         else:
                             datos_dict = {}
-                        _ejecutar_cambio_autorizado(cursor, tabla_afectada, accion_aut, datos_dict)
-                        ejecutada_flag = True
 
-                    cursor.execute(
-                        """
-                        UPDATE autorizacion
-                        SET estado = %s,
-                            id_autorizador = %s,
-                            ejecutada = %s,
-                            fecha_resolucion = CURRENT_DATE
-                        WHERE id_autorizacion = %s;
-                        """,
-                        [estado_nuevo, int(id_admin), ejecutada_flag, int(id_aut)],
-                    )
+                        _ejecutar_cambio_autorizado(cursor, tabla_afectada, accion_aut, datos_dict)
+
+                        # 2) Marca ejecutada = TRUE una vez aplicado el cambio
+                        cursor.execute(
+                            """
+                            UPDATE autorizacion
+                            SET ejecutada = TRUE
+                            WHERE id_autorizacion = %s;
+                            """,
+                            [int(id_aut)],
+                        )
+                        ejecutada_flag = True
+                    else:
+                        # Rechazada: mantiene ejecutada = FALSE y fecha_resolucion = NULL
+                        cursor.execute(
+                            """
+                            UPDATE autorizacion
+                            SET estado = 'rechazada',
+                                id_autorizador = %s,
+                                ejecutada = FALSE,
+                                fecha_resolucion = NULL
+                            WHERE id_autorizacion = %s;
+                            """,
+                            [int(id_admin), int(id_aut)],
+                        )
 
             return JsonResponse(
                 {
