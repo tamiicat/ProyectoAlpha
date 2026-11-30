@@ -120,7 +120,7 @@ def _encolar_autorizacion_supabase(
     datos_propuestos: dict[str, Any],
     etiqueta_registro: str = "",
 ) -> JsonResponse:
-    """Guarda la solicitud pendiente en Supabase (tabla autorizacion) sin alterar aún la tabla maestra."""
+    """Guarda o actualiza la solicitud pendiente en Supabase (tabla autorizacion) sin alterar aún la tabla maestra."""
     if not justificacion or len(justificacion.strip()) < 5:
         return JsonResponse(
             {"error": "Debe ingresar una justificación obligatoria (mínimo 5 caracteres)."},
@@ -150,37 +150,72 @@ def _encolar_autorizacion_supabase(
         with transaction.atomic():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_solicitante)])
+
                 if "id_solicitante" in cols_aut and "tabla_afectada" in cols_aut:
                     cursor.execute(
                         """
-                        INSERT INTO autorizacion (
-                            id_movimiento,
-                            id_solicitante,
-                            id_autorizador,
-                            tabla_afectada,
-                            accion,
-                            motivo,
-                            justificacion,
-                            datos_propuestos,
-                            estado,
-                            ejecutada,
-                            fecha_solicitud,
-                            fecha_resolucion
-                        )
-                        VALUES (
-                            NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'pendiente', FALSE, CURRENT_DATE, NULL
-                        )
-                        RETURNING id_autorizacion;
+                        SELECT id_autorizacion
+                        FROM autorizacion
+                        WHERE LOWER(tabla_afectada) = LOWER(%s)
+                          AND id_solicitante = %s
+                          AND accion::text = %s
+                          AND LOWER(estado::text) = 'pendiente'
+                        ORDER BY id_autorizacion DESC
+                        LIMIT 1;
                         """,
-                        [
-                            int(id_solicitante),
-                            tabla_norm[:100],
-                            accion_norm,
-                            motivo_resumen,
-                            just_limpia,
-                            json.dumps(payload_json, ensure_ascii=False),
-                        ],
+                        [tabla_norm, int(id_solicitante), accion_norm],
                     )
+                    existente = cursor.fetchone()
+                    if existente and existente[0] is not None:
+                        id_aut = int(existente[0])
+                        cursor.execute(
+                            """
+                            UPDATE autorizacion
+                            SET motivo = %s,
+                                justificacion = %s,
+                                datos_propuestos = %s::jsonb,
+                                fecha_solicitud = CURRENT_DATE
+                            WHERE id_autorizacion = %s;
+                            """,
+                            [
+                                motivo_resumen,
+                                just_limpia,
+                                json.dumps(payload_json, ensure_ascii=False),
+                                id_aut,
+                            ],
+                        )
+                    else:
+                        cursor.execute(
+                            """
+                            INSERT INTO autorizacion (
+                                id_movimiento,
+                                id_solicitante,
+                                id_autorizador,
+                                tabla_afectada,
+                                accion,
+                                motivo,
+                                justificacion,
+                                datos_propuestos,
+                                estado,
+                                ejecutada,
+                                fecha_solicitud,
+                                fecha_resolucion
+                            )
+                            VALUES (
+                                NULL, %s, NULL, %s, %s, %s, %s, %s::jsonb, 'pendiente', FALSE, CURRENT_DATE, NULL
+                            )
+                            RETURNING id_autorizacion;
+                            """,
+                            [
+                                int(id_solicitante),
+                                tabla_norm[:100],
+                                accion_norm,
+                                motivo_resumen,
+                                just_limpia,
+                                json.dumps(payload_json, ensure_ascii=False),
+                            ],
+                        )
+                        id_aut = int(cursor.fetchone()[0])
                 else:
                     candidatos = {
                         "id_solicitante": int(id_solicitante),
@@ -203,8 +238,7 @@ def _encolar_autorizacion_supabase(
                         f"INSERT INTO autorizacion ({', '.join(c_list)}) VALUES ({', '.join(ph)}) RETURNING {pk_aut};",
                         v_list,
                     )
-
-                id_aut = int(cursor.fetchone()[0])
+                    id_aut = int(cursor.fetchone()[0])
 
         return JsonResponse(
             {
@@ -221,7 +255,6 @@ def _encolar_autorizacion_supabase(
             {"error": f"Error al registrar solicitud en Supabase: {exc}"},
             status=500,
         )
-
 
 def _ejecutar_cambio_autorizado(
     cursor: Any, tabla_afectada: str, accion: str, datos: dict[str, Any]
