@@ -62,15 +62,56 @@ def _columnas_tabla_pg(nombre_tabla: str) -> set[str]:
 
 
 def _resolver_id_usuario_despacho(request: Any) -> int | None:
-    """Resuelve id_usuario desde JWT, request.user o primer usuario activo en BD."""
-    jwt_payload = getattr(request, "jwt_payload", {}) or {}
-    for clave in ("id_usuario", "user_id", "sub"):
+    """Resuelve id_usuario desde JWT (request.jwt_payload o header Authorization), request.user o BD."""
+    jwt_payload = getattr(request, "jwt_payload", None) or {}
+
+    # Si el middleware no pobló request.jwt_payload, decodificar directo desde el header Bearer
+    if not jwt_payload:
+        auth_header = ""
+        if hasattr(request, "headers"):
+            auth_header = request.headers.get("Authorization", "")
+        elif hasattr(request, "META"):
+            auth_header = request.META.get("HTTP_AUTHORIZATION", "")
+
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+            try:
+                import base64
+
+                partes = token.split(".")
+                if len(partes) >= 2:
+                    b64 = partes[1] + "=" * (-len(partes[1]) % 4)
+                    jwt_payload = json.loads(base64.urlsafe_b64decode(b64).decode("utf-8"))
+            except Exception:
+                jwt_payload = {}
+
+    for clave in ("id_usuario", "user_id", "sub", "id"):
         val = jwt_payload.get(clave)
         if val is not None:
             try:
                 return int(val)
             except (TypeError, ValueError):
                 pass
+
+    # Buscar por correo/usuario si el token trae email/username en lugar de id numérico
+    ident = jwt_payload.get("email") or jwt_payload.get("correo_electronico") or jwt_payload.get("usuario")
+    if ident:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id_usuario FROM usuario
+                    WHERE activo = TRUE
+                      AND (LOWER(TRIM(correo_electronico)) = LOWER(%s) OR LOWER(TRIM(usuario)) = LOWER(%s))
+                    LIMIT 1;
+                    """,
+                    [str(ident).strip(), str(ident).strip()],
+                )
+                row = cursor.fetchone()
+                if row and row[0] is not None:
+                    return int(row[0])
+        except Exception:
+            pass
 
     user_obj = getattr(request, "user", None)
     if getattr(user_obj, "is_authenticated", False) and getattr(user_obj, "pk", None):
