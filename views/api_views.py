@@ -3350,7 +3350,7 @@ def api_despachos(request: Any) -> JsonResponse:
 
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza o elimina usuario (o encola autorización)."""
+    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> encola autorización si hay justificación o no es ADMIN_TI."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
@@ -3408,13 +3408,13 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
         )
 
     if es_eliminacion:
-        if role != "ADMIN_TI":
+        if justificacion or role != "ADMIN_TI":
             if not justificacion or len(justificacion) < 5:
                 return JsonResponse(
                     {
                         "error": (
                             "Debe ingresar una justificación obligatoria (mínimo 5 caracteres) "
-                            "para solicitar la eliminación/desactivación del usuario."
+                            "para enviar la eliminación/desactivación a autorización."
                         )
                     },
                     status=400,
@@ -3506,7 +3506,7 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
     if "rol" in data or "role" in data:
         rol_nombre = sanitize_text_input(str(data.get("rol", data.get("role", ""))).strip()).upper()
 
-    if role != "ADMIN_TI":
+    if justificacion or role != "ADMIN_TI":
         if not justificacion or len(justificacion) < 5:
             return JsonResponse(
                 {
