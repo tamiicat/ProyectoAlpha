@@ -3350,212 +3350,82 @@ def api_despachos(request: Any) -> JsonResponse:
 
 @csrf_exempt
 def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
-    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza o elimina usuario."""
+    """PUT/PATCH/DELETE /api/v1/usuarios/<id_usuario>/ -> actualiza o elimina usuario (o encola autorización)."""
     role = getattr(request, "jwt_role", None)
     if not role:
         return JsonResponse({"error": "No autenticado: falta rol JWT."}, status=401)
 
+    if request.method not in ("PUT", "PATCH", "DELETE"):
+        return JsonResponse({"error": "Método no permitido."}, status=405)
+
     id_usr = _resolver_id_usuario_despacho(request) or 1
 
-    if request.method in ("PUT", "PATCH"):
-        try:
-            data = json.loads(request.body.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "JSON inválido."}, status=400)
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "JSON inválido."}, status=400)
 
-        justificacion_any = _extraer_justificacion(data)
+    if not isinstance(data, dict):
+        data = {}
 
-        solo_desactivar = (
-            "activo" in data
-            and data.get("activo") is False
-            and not any(
-                k in data
-                for k in (
-                    "nombres",
-                    "nombre",
-                    "apellidos",
-                    "rut",
-                    "correo_electronico",
-                    "email",
-                    "correo",
-                    "telefono",
-                    "username",
-                    "usuario",
-                    "rol",
-                    "role",
-                )
+    justificacion = _extraer_justificacion(data)
+
+    solo_desactivar = (
+        request.method in ("PUT", "PATCH")
+        and "activo" in data
+        and data.get("activo") is False
+        and not any(
+            k in data
+            for k in (
+                "nombres",
+                "nombre",
+                "apellidos",
+                "rut",
+                "correo_electronico",
+                "email",
+                "correo",
+                "telefono",
+                "username",
+                "usuario",
+                "rol",
+                "role",
             )
         )
+    )
 
-        if solo_desactivar:
-            if "D" not in RBAC_MATRIX.get(role, {}).get("usuarios_roles", set()):
-                return JsonResponse(
-                    {"error": f"Acceso denegado para rol '{role}' en módulo 'usuarios_roles' (D)."},
-                    status=403,
-                )
+    es_eliminacion = request.method == "DELETE" or solo_desactivar
+    permiso_requerido = "D" if es_eliminacion else "U"
 
-            if justificacion_any and role != "ADMIN_TI":
-                return _encolar_autorizacion_supabase(
-                    request=request,
-                    tabla_afectada="usuario",
-                    pk_col="id_usuario",
-                    id_registro=id_usuario,
-                    accion="ELIMINACION",
-                    justificacion=justificacion_any,
-                    datos_propuestos={"activo": False},
-                    etiqueta_registro=f"Usuario #{id_usuario}",
-                )
-
-            try:
-                with transaction.atomic():
-                    with connection.cursor() as cursor:
-                        cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-                        cursor.execute(
-                            "SELECT id_usuario FROM usuario WHERE id_usuario = %s;",
-                            [id_usuario],
-                        )
-                        if cursor.fetchone() is None:
-                            return JsonResponse({"error": "Usuario no encontrado."}, status=404)
-                        cursor.execute(
-                            "DELETE FROM usuario WHERE id_usuario = %s;",
-                            [id_usuario],
-                        )
-            except Exception as exc:
-                return JsonResponse({"error": f"Error al eliminar usuario: {exc}"}, status=500)
-
-            return JsonResponse(
-                {"id_usuario": id_usuario, "eliminado": True, "mensaje": "Usuario eliminado."},
-                status=200,
-            )
-
-        if "U" not in RBAC_MATRIX.get(role, {}).get("usuarios_roles", set()):
-            return JsonResponse(
-                {"error": f"Acceso denegado para rol '{role}' en módulo 'usuarios_roles' (U)."},
-                status=403,
-            )
-
-        campos_sql: list[str] = []
-        valores_sql: list[Any] = []
-        propuestos_usr: dict[str, Any] = {}
-
-        if "nombres" in data or "nombre" in data:
-            val = sanitize_text_input(str(data.get("nombres", data.get("nombre", ""))).strip())
-            if val:
-                campos_sql.append("nombres = %s")
-                valores_sql.append(val[:100])
-                propuestos_usr["nombres"] = val[:100]
-
-        if "apellidos" in data:
-            val = sanitize_text_input(str(data.get("apellidos", "")).strip())
-            campos_sql.append("apellidos = %s")
-            valores_sql.append(val[:100])
-            propuestos_usr["apellidos"] = val[:100]
-
-        if "rut" in data:
-            val = sanitize_text_input(str(data.get("rut", "")).strip())
-            campos_sql.append("rut = %s")
-            valores_sql.append(val[:12])
-            propuestos_usr["rut"] = val[:12]
-
-        if "correo_electronico" in data or "email" in data or "correo" in data:
-            val = sanitize_text_input(
-                str(data.get("correo_electronico", data.get("email", data.get("correo", "")))).strip()
-            )
-            if val:
-                campos_sql.append("correo_electronico = %s")
-                valores_sql.append(val[:100])
-                propuestos_usr["correo_electronico"] = val[:100]
-
-        if "telefono" in data:
-            val = sanitize_text_input(str(data.get("telefono", "")).strip())
-            campos_sql.append("telefono = %s")
-            valores_sql.append(val[:9])
-            propuestos_usr["telefono"] = val[:9]
-
-        if "username" in data or "usuario" in data:
-            val = sanitize_text_input(str(data.get("username", data.get("usuario", ""))).strip())
-            if val:
-                campos_sql.append("usuario = %s")
-                valores_sql.append(val[:100])
-                propuestos_usr["usuario"] = val[:100]
-
-        if "activo" in data:
-            campos_sql.append("activo = %s")
-            valores_sql.append(bool(data.get("activo")))
-            propuestos_usr["activo"] = bool(data.get("activo"))
-
-        rol_nombre = None
-        if "rol" in data or "role" in data:
-            rol_nombre = sanitize_text_input(str(data.get("rol", data.get("role", ""))).strip()).upper()
-
-        if justificacion_any and role != "ADMIN_TI":
-            datos_aut = {**propuestos_usr}
-            if rol_nombre:
-                datos_aut["rol"] = rol_nombre
-            return _encolar_autorizacion_supabase(
-                request=request,
-                tabla_afectada="usuario",
-                pk_col="id_usuario",
-                id_registro=id_usuario,
-                accion="MODIFICACION",
-                justificacion=justificacion_any,
-                datos_propuestos=datos_aut,
-                etiqueta_registro=propuestos_usr.get("usuario", f"Usuario #{id_usuario}"),
-            )
-
-        try:
-            with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
-
-                    if rol_nombre:
-                        cursor.execute(
-                            "SELECT id_rol FROM rol WHERE UPPER(nombre) = %s AND activo = TRUE LIMIT 1;",
-                            [rol_nombre],
-                        )
-                        row_rol = cursor.fetchone()
-                        if row_rol and row_rol[0] is not None:
-                            campos_sql.append("id_rol = %s")
-                            valores_sql.append(int(row_rol[0]))
-
-                    if campos_sql:
-                        valores_sql.append(id_usuario)
-                        cursor.execute(
-                            f"UPDATE usuario SET {', '.join(campos_sql)} WHERE id_usuario = %s;",
-                            valores_sql,
-                        )
-                        if cursor.rowcount == 0:
-                            return JsonResponse({"error": "Usuario no encontrado."}, status=404)
-        except Exception as exc:
-            return JsonResponse({"error": f"Error al actualizar usuario: {exc}"}, status=500)
-
+    if permiso_requerido not in RBAC_MATRIX.get(role, {}).get("usuarios_roles", set()):
         return JsonResponse(
-            {"id_usuario": id_usuario, "mensaje": "Usuario actualizado correctamente."},
-            status=200,
+            {
+                "error": (
+                    f"Acceso denegado para rol '{role}' en módulo 'usuarios_roles' "
+                    f"({permiso_requerido})."
+                )
+            },
+            status=403,
         )
 
-    if request.method == "DELETE":
-        if "D" not in RBAC_MATRIX.get(role, {}).get("usuarios_roles", set()):
-            return JsonResponse(
-                {"error": f"Acceso denegado para rol '{role}' en módulo 'usuarios_roles' (D)."},
-                status=403,
-            )
-
-        try:
-            data_del = json.loads(request.body.decode("utf-8") or "{}") if request.body else {}
-        except json.JSONDecodeError:
-            data_del = {}
-        if not isinstance(data_del, dict):
-            data_del = {}
-        justificacion_del = _extraer_justificacion(data_del)
-        if justificacion_del and role != "ADMIN_TI":
+    if es_eliminacion:
+        if role != "ADMIN_TI":
+            if not justificacion or len(justificacion) < 5:
+                return JsonResponse(
+                    {
+                        "error": (
+                            "Debe ingresar una justificación obligatoria (mínimo 5 caracteres) "
+                            "para solicitar la eliminación/desactivación del usuario."
+                        )
+                    },
+                    status=400,
+                )
             return _encolar_autorizacion_supabase(
                 request=request,
                 tabla_afectada="usuario",
                 pk_col="id_usuario",
                 id_registro=id_usuario,
                 accion="ELIMINACION",
-                justificacion=justificacion_del,
+                justificacion=justificacion,
                 datos_propuestos={"activo": False},
                 etiqueta_registro=f"Usuario #{id_usuario}",
             )
@@ -3565,11 +3435,15 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
                     cursor.execute(
+                        "SELECT id_usuario FROM usuario WHERE id_usuario = %s;",
+                        [id_usuario],
+                    )
+                    if cursor.fetchone() is None:
+                        return JsonResponse({"error": "Usuario no encontrado."}, status=404)
+                    cursor.execute(
                         "DELETE FROM usuario WHERE id_usuario = %s;",
                         [id_usuario],
                     )
-                    if cursor.rowcount == 0:
-                        return JsonResponse({"error": "Usuario no encontrado."}, status=404)
         except Exception as exc:
             return JsonResponse({"error": f"Error al eliminar usuario: {exc}"}, status=500)
 
@@ -3578,8 +3452,115 @@ def api_usuario_detalle(request: Any, id_usuario: int) -> JsonResponse:
             status=200,
         )
 
-    return JsonResponse({"error": "Método no permitido."}, status=405)
+    campos_sql: list[str] = []
+    valores_sql: list[Any] = []
+    propuestos_usr: dict[str, Any] = {}
 
+    if "nombres" in data or "nombre" in data:
+        val = sanitize_text_input(str(data.get("nombres", data.get("nombre", ""))).strip())
+        if val:
+            campos_sql.append("nombres = %s")
+            valores_sql.append(val[:100])
+            propuestos_usr["nombres"] = val[:100]
+
+    if "apellidos" in data:
+        val = sanitize_text_input(str(data.get("apellidos", "")).strip())
+        campos_sql.append("apellidos = %s")
+        valores_sql.append(val[:100])
+        propuestos_usr["apellidos"] = val[:100]
+
+    if "rut" in data:
+        val = sanitize_text_input(str(data.get("rut", "")).strip())
+        campos_sql.append("rut = %s")
+        valores_sql.append(val[:12])
+        propuestos_usr["rut"] = val[:12]
+
+    if "correo_electronico" in data or "email" in data or "correo" in data:
+        val = sanitize_text_input(
+            str(data.get("correo_electronico", data.get("email", data.get("correo", "")))).strip()
+        )
+        if val:
+            campos_sql.append("correo_electronico = %s")
+            valores_sql.append(val[:100])
+            propuestos_usr["correo_electronico"] = val[:100]
+
+    if "telefono" in data:
+        val = sanitize_text_input(str(data.get("telefono", "")).strip())
+        campos_sql.append("telefono = %s")
+        valores_sql.append(val[:9])
+        propuestos_usr["telefono"] = val[:9]
+
+    if "username" in data or "usuario" in data:
+        val = sanitize_text_input(str(data.get("username", data.get("usuario", ""))).strip())
+        if val:
+            campos_sql.append("usuario = %s")
+            valores_sql.append(val[:100])
+            propuestos_usr["usuario"] = val[:100]
+
+    if "activo" in data:
+        campos_sql.append("activo = %s")
+        valores_sql.append(bool(data.get("activo")))
+        propuestos_usr["activo"] = bool(data.get("activo"))
+
+    rol_nombre = None
+    if "rol" in data or "role" in data:
+        rol_nombre = sanitize_text_input(str(data.get("rol", data.get("role", ""))).strip()).upper()
+
+    if role != "ADMIN_TI":
+        if not justificacion or len(justificacion) < 5:
+            return JsonResponse(
+                {
+                    "error": (
+                        "Debe ingresar una justificación obligatoria (mínimo 5 caracteres) "
+                        "para enviar la modificación de usuario a autorización."
+                    )
+                },
+                status=400,
+            )
+        datos_aut = {**propuestos_usr}
+        if rol_nombre:
+            datos_aut["rol"] = rol_nombre
+        return _encolar_autorizacion_supabase(
+            request=request,
+            tabla_afectada="usuario",
+            pk_col="id_usuario",
+            id_registro=id_usuario,
+            accion="MODIFICACION",
+            justificacion=justificacion,
+            datos_propuestos=datos_aut,
+            etiqueta_registro=propuestos_usr.get("usuario", f"Usuario #{id_usuario}"),
+        )
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('app.id_usuario', %s, true);", [str(id_usr)])
+
+                if rol_nombre:
+                    cursor.execute(
+                        "SELECT id_rol FROM rol WHERE UPPER(nombre) = %s AND activo = TRUE LIMIT 1;",
+                        [rol_nombre],
+                    )
+                    row_rol = cursor.fetchone()
+                    if row_rol and row_rol[0] is not None:
+                        campos_sql.append("id_rol = %s")
+                        valores_sql.append(int(row_rol[0]))
+
+                if campos_sql:
+                    valores_sql.append(id_usuario)
+                    cursor.execute(
+                        f"UPDATE usuario SET {', '.join(campos_sql)} WHERE id_usuario = %s;",
+                        valores_sql,
+                    )
+                    if cursor.rowcount == 0:
+                        return JsonResponse({"error": "Usuario no encontrado."}, status=404)
+    except Exception as exc:
+        return JsonResponse({"error": f"Error al actualizar usuario: {exc}"}, status=500)
+
+    return JsonResponse(
+        {"id_usuario": id_usuario, "mensaje": "Usuario actualizado correctamente."},
+        status=200,
+    )
 
 @csrf_exempt
 @require_rbac("inventario_bodega", "U")
